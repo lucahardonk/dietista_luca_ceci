@@ -1,7 +1,10 @@
 # Bot Telegram
 
 Bot Telegram a comandi, **senza LLM**: risponde in modo immediato e deterministico leggendo
-`data/plans.json` tramite `mcp_server/dieta_core.py` (la stessa logica del server MCP).
+`data/plans.json` (lo stesso file della webapp) tramite `telegram_agent/dieta_core.py`.
+Nessun LLM locale e nessun MCP: il bot è autonomo e sostituisce la chat con l'LLM.
+Appena va online (avvio, `docker compose up`, restart) manda a ogni ID autorizzato il riepilogo
+di comandi, bottoni e frasi; lo stesso messaggio si ottiene con `/help` o `/start`.
 Risponde **solo** in chat private e **solo** agli user ID elencati in `ALLOWED_CHAT_IDS`.
 
 Avvio consigliato con Docker: vedi [../DOCKER.md](../DOCKER.md).

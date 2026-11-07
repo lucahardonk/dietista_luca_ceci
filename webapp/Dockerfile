@@ -4,7 +4,7 @@
 # Si usa il dev server di Vite (e non una build statica con nginx) perché:
 #  - il bottone "Carica" usa l'endpoint POST /api/upload-plans, che esiste
 #    solo nel dev server (plugin in vite.config.js);
-#  - le modifiche a data/plans.json fatte dall'agente Telegram via MCP
+#  - le modifiche a data/plans.json fatte dal bot Telegram (es. /note)
 #    si vedono subito (hot reload), senza ricostruire l'immagine.
 # Vite 8 richiede Node >= 20.19.
 FROM node:22-alpine

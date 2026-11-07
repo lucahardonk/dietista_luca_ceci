@@ -7,9 +7,8 @@ WORKDIR /app
 COPY telegram_agent/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Bot + logica condivisa dei piani (la stessa usata dal server MCP)
-COPY telegram_agent/bot.py ./bot.py
-COPY mcp_server/dieta_core.py ./mcp_server/dieta_core.py
+# Bot + logica dei piani (nessun LLM, nessun MCP)
+COPY telegram_agent/bot.py telegram_agent/dieta_core.py ./
 
 # data/ (con plans.json) NON viene copiata: è montata come volume su /app/data
 # da docker-compose, così webapp e bot condividono lo stesso file.

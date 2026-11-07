@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Logica condivisa dei piani alimentari (senza dipendenze esterne).
 
-Usata dal server MCP (server.py) e dal bot Telegram. Unica fonte di verità:
+Usata dal bot Telegram (e, opzionalmente, dal vecchio server MCP). Unica fonte di verità:
 ../data/plans.json (sovrascrivibile con DIETA_PLANS_PATH), riletto a ogni chiamata.
 """
 from __future__ import annotations

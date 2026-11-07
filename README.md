@@ -6,9 +6,9 @@ Piani alimentari stagionali di Luca (~2000 kcal) e Cecilia (~1600 kcal).
 |---|---|
 | `data/plans.json` | **Unica fonte di verità.** Per aggiornare i piani modificare solo questo file. |
 | `webapp/` | Webapp React (Vite) per consultare menu, spesa e note — vedi `webapp/README.md` |
-| `mcp_server/` | Server MCP Python per usare i piani da un assistente AI (logica condivisa in `dieta_core.py`) — vedi `mcp_server/README.md` |
+| `mcp_server/` | (opzionale, secondario) Server MCP per un assistente AI; riusa `telegram_agent/dieta_core.py` — vedi `mcp_server/README.md` |
 | `chat_cli/` | Chat da terminale con l'AI locale (Qwen3.8-27B su `192.168.1.35:8082`) |
-| `telegram_agent/` | Bot Telegram a comandi, senza LLM: menu, kcal, spesa, `/note` (whitelist di 2 utenti) — vedi `telegram_agent/README.md` |
+| `telegram_agent/` | **Bot Telegram principale**, senza LLM né MCP: frasi libere, bottoni, menu, kcal, spesa, `/note` (whitelist di 2 utenti) — vedi `telegram_agent/README.md` |
 | `docker-compose.yml` | Avvio di webapp + bot Telegram in Docker — vedi [DOCKER.md](DOCKER.md) |
 
 ## Struttura di `data/plans.json`

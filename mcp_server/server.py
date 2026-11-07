@@ -2,7 +2,8 @@
 """Server MCP "Dieta Luca & Cecilia".
 
 Espone 10 tool (in italiano) per consultare e modificare i piani alimentari.
-La logica sta in dieta_core.py (condivisa con il bot Telegram).
+La logica dei piani sta in ../telegram_agent/dieta_core.py (il bot Telegram è il componente
+principale; questo server MCP è opzionale e la riusa).
 Unica fonte di verità: ../data/plans.json, sovrascrivibile con DIETA_PLANS_PATH.
 
 Avvio (stdio): python mcp_server/server.py
@@ -20,7 +21,7 @@ try:  # mcp >= 2.0
 except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP as _Server
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "telegram_agent"))
 from dieta_core import (  # noqa: E402
     ErroreDieta, _aggiorna_stagionalita, _aggiungi_nota_pasto, _confronta_oggi,
     _cosa_mangio_oggi, _get_profilo_info, _lista_spesa, _lista_spesa_comune, _menu_settimana,

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Bot Telegram "Dieta Luca & Cecilia" — bot classico a comandi (nessun LLM).
 
-Legge e scrive data/plans.json tramite mcp_server/dieta_core.py (stessa logica
-del server MCP). Risponde solo in chat private agli user_id in ALLOWED_CHAT_IDS.
+Prende i dati dalla webapp (data/plans.json, stesso file) tramite dieta_core.py, accanto a
+questo file. Nessun LLM, nessun MCP. Risponde solo in chat private agli user_id in ALLOWED_CHAT_IDS.
 
 Variabili d'ambiente:
   TELEGRAM_TOKEN      token di @BotFather (obbligatorio)
@@ -22,12 +22,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Optional
 
-# dieta_core.py sta in mcp_server/: accanto al bot (immagine Docker) o nella cartella padre (repo)
-_HERE = Path(__file__).resolve().parent
-for _cand in (_HERE / "mcp_server", _HERE.parent / "mcp_server"):
-    if (_cand / "dieta_core.py").exists():
-        sys.path.insert(0, str(_cand))
-        break
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dieta_core as dc  # noqa: E402
 
 logging.basicConfig(format="%(asctime)s [%(levelname)s] %(message)s", level=logging.INFO)
@@ -253,29 +248,38 @@ BOTTONI = [["🍽 Oggi", "📅 Domani", "📆 Dopodomani"],
            ["📝 Nota", "📋 Note", "❓ Aiuto"]]
 TASTIERA = ReplyKeyboardMarkup([[KeyboardButton(t) for t in r] for r in BOTTONI], resize_keyboard=True, is_persistent=True)
 
-AIUTO = """🥗 <b>Dieta Luca &amp; Cecilia</b>
+AIUTO = """🥗 <b>Dieta Luca &amp; Cecilia — cosa so fare</b>
+Leggo i piani della webapp (stesso file <code>plans.json</code>) e salvo le note.
 
-<b>Menu</b>
+<b>👇 Bottoni rapidi</b> (sempre sotto la chat)
+🍽 Oggi · 📅 Domani · 📆 Dopodomani
+☕ Colazione · 🍝 Pranzo · 🌙 Cena
+🔥 Kcal · 🗓 Prossimi 3 giorni
+🛒 Spesa domani · 🛒 Spesa 3 giorni · 🛒 Spesa settimana
+📝 Nota · 📋 Note · ❓ Aiuto
+
+<b>💬 Scrivimi normalmente</b>, per esempio:
+• <i>cosa mangio oggi?</i> · <i>cosa mangio stasera?</i>
+• <i>pranzo di domani</i> · <i>cena dopodomani ceci</i>
+• <i>menu di lunedì</i> · <i>fra 3 giorni cosa mangio</i> · <i>merenda</i>
+• <i>quante calorie a cena</i> · <i>kcal domani luca</i>
+• <i>cosa devo comprare dopodomani</i> · <i>spesa 5 giorni</i>
+• <i>spesa per la settimana</i> · <i>spesa settimana prossima</i>
+• <i>nota: meno pane a colazione</i> · <i>le note</i>
+
+<b>⌨️ Comandi</b>
 /oggi · /domani · /dopodomani — menu completo con grammi e kcal
-/colazione · /pranzo · /cena — un pasto (es. <code>/cena domani</code>)
-/prossimi — pranzo e cena dei prossimi 3 giorni (<code>/prossimi 5</code>)
+/colazione · /pranzo · /cena — un pasto (<code>/cena domani</code>)
+/prossimi — pranzo e cena dei prossimi giorni (<code>/prossimi 5</code>)
 /kcal — calorie per pasto e totale (<code>/kcal domani</code>)
-
-<b>Spesa</b> (tiene conto dei cambi di settimana A/B e di mese)
-/spesa_oggi · /spesa_domani · /spesa_dopodomani
-/spesa3 — oggi + domani + dopodomani
-/spesa — prossimi N giorni (<code>/spesa 5</code>, default 3)
-/spesa_settimana — lunedì–sabato di questa settimana
-/spesa_prossima — settimana prossima
-
-<b>Note</b>
-/note testo — salva una nota per migliorare il piano
-/note_lista — mostra le note salvate
-
-<b>Profilo</b>
+/spesa_oggi · /spesa_domani · /spesa_dopodomani · /spesa3
+/spesa N — prossimi N giorni · /spesa_settimana · /spesa_prossima
+/note testo — salva una nota (finisce nella webapp, scheda 📝 Note)
+/note_lista — note salvate · /annulla — annulla una nota in corso
 /profilo luca | cecilia | entrambi — chi mostrare di default
-In ogni comando puoi aggiungere il nome: <code>/oggi ceci</code>, <code>/spesa3 entrambi</code>.
-Puoi anche scrivere: "cena domani", "spesa settimana", "kcal oggi luca"."""
+/help — questo messaggio
+
+<i>Aggiungi un nome a qualsiasi richiesta (luca, ceci, entrambi). La spesa tiene conto dei cambi di settimana A/B e di mese; la domenica è libera.</i>"""
 
 
 def _is_allowed(update: Update) -> bool:
@@ -435,7 +439,10 @@ PAROLE_PASTO = {
 PAROLE_SPESA = ("spesa", "comprare", "compro", "comprar", "acquist", "supermercato", "lista")
 PAROLE_KCAL = ("kcal", "calorie", "caloria", "calorico", "calorica")
 PAROLE_MENU = ("mangi", "menu", "menù", "pasti", "pasto", "cucin", "piatto", "cosa c", "dieta", "quanto", "grammi")
-PAROLE_CIAO = ("ciao", "start", "help", "aiuto", "comandi", "salve", "buongiorno", "buonasera", "hey", "ehi")
+PAROLE_CIAO = ("ciao", "salve", "buongiorno", "buonasera", "hey", "ehi", "hello", "hi")
+PAROLE_AIUTO = ("help", "aiuto", "comandi", "start", "istruzioni")
+FRASI_AIUTO = ("cosa sai fare", "cosa puoi fare", "come funzion", "chi sei", "che fai")
+PAROLE_GRAZIE = ("grazie", "thanks", "perfetto", "ottimo", "top", "ok", "okay", "bene", "fatto")
 # "fra 3 giorni" / "tra 2 gg"
 _RE_FRA = re.compile(r"\b(?:fra|tra)\s+(\d{1,2})\s*(?:giorni|giorno|gg)\b")
 _RE_NUM_GIORNI = re.compile(r"\b(\d{1,2})\s*(?:giorni|giorno|gg)\b")
@@ -520,10 +527,14 @@ def capisci(testo: str, oggi_: Optional[date] = None) -> dict:
         ris["azione"] = "prossimi"
     elif ha(*PAROLE_KCAL):
         ris["azione"] = "kcal"
+    elif ha(*FRASI_AIUTO) or any(w in PAROLE_AIUTO for w in tok):
+        ris["azione"] = "aiuto"
     elif ris["pasti"] or ris["giorno"] is not None or ha(*PAROLE_MENU):
         ris["azione"] = "menu"
     elif any(w in PAROLE_CIAO for w in tok):
-        ris["azione"] = "aiuto"
+        ris["azione"] = "ciao"
+    elif any(w in PAROLE_GRAZIE for w in tok):
+        ris["azione"] = "grazie"
     return ris
 
 
@@ -564,6 +575,12 @@ def instrada_testo(update, testo: str) -> str:
         return menu(chiave, d, c["pasti"])
     if a == "aiuto":
         return AIUTO
+    if a == "ciao":
+        nome = e(update.effective_user.first_name or "")
+        return (f"Ciao {nome} 👋 Chiedimi pure cosa mangiare o cosa comprare, "
+                "per esempio <i>cosa mangio oggi?</i> o <i>spesa per la settimana</i>. Tutto l'elenco: /help")
+    if a == "grazie":
+        return "😊 Di niente! Se ti serve altro usa i bottoni qui sotto o scrivimi."
     return ("🤔 Non ho capito. Prova per esempio:\n"
             "• <i>cosa mangio stasera?</i>\n• <i>pranzo di domani ceci</i>\n"
             "• <i>spesa per la settimana</i>\n• <i>quante calorie oggi</i>\n"
@@ -610,22 +627,7 @@ def _produci_testo(update, args):
     return instrada_testo(update, testo)
 
 
-AVVIO = """🟢 <b>Bot dieta avviato</b>
-
-<b>Comandi rapidi</b>
-🍽 /oggi · /domani · /dopodomani — menu completo (grammi + kcal)
-☕ /colazione · 🍝 /pranzo · 🌙 /cena — un pasto (anche <code>/cena domani</code>)
-🗓 /prossimi — pranzo e cena dei prossimi 3 giorni
-🔥 /kcal — calorie per pasto
-🛒 /spesa_domani · /spesa3 · /spesa_settimana · /spesa_prossima
-📝 /note testo — salva una nota · 📋 /note_lista
-👤 /profilo luca | cecilia | entrambi
-
-<b>Oppure scrivi normalmente</b>, es.:
-<i>cosa mangio stasera?</i> · <i>pranzo di domani ceci</i> · <i>spesa per la settimana</i>
-<i>quante calorie a cena</i> · <i>menu di lunedì</i> · <i>nota: meno pane a colazione</i>
-
-Usa i bottoni qui sotto 👇"""
+AVVIO = "🟢 <b>Bot online!</b>\n\n" + AIUTO
 
 
 async def _post_init(app: Application) -> None:
