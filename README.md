@@ -7,7 +7,6 @@ Piani alimentari stagionali di Luca (~2000 kcal) e Cecilia (~1600 kcal).
 | `data/plans.json` | **Unica fonte di verità.** Per aggiornare i piani modificare solo questo file. |
 | `webapp/` | Webapp React (Vite) per consultare menu, spesa e note — vedi `webapp/README.md` |
 | `mcp_server/` | Server MCP Python per usare i piani da un assistente AI — vedi `mcp_server/README.md` |
-| `piani/` | Markdown originali (solo archivio storico: non sono più letti da nessun programma) |
 
 ## Struttura di `data/plans.json`
 

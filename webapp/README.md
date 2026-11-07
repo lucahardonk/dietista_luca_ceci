@@ -15,7 +15,6 @@ La webapp lo importa tramite l'alias Vite `@data` (vedi `vite.config.js`); in sv
 le modifiche vengono ricaricate automaticamente, per la build di produzione rilanciare `npm run build`.
 Lo stesso file è letto (e modificato) dal server MCP in `../mcp_server/`.
 
-I Markdown in `../piani/` restano solo come documento storico da cui sono stati estratti i dati iniziali.
 
 ## Sviluppo
 ```bash
