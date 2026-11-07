@@ -25,7 +25,7 @@ Avvio consigliato con Docker: vedi [../DOCKER.md](../DOCKER.md).
 | `/help` | Aiuto |
 
 - In ogni comando puoi aggiungere il profilo: `/oggi ceci`, `/spesa3 entrambi`.
-- Bottoni rapidi sotto la tastiera: Oggi, Domani, Pranzo, Cena, Kcal, Spesa 3 giorni, Spesa settimana, Nota, Note.
+- Bottoni rapidi sotto la tastiera: Oggi, Domani, Dopodomani, Colazione, Pranzo, Cena, Kcal, Prossimi 3 giorni, Spesa domani, Spesa 3 giorni, Spesa settimana, Nota, Note, Aiuto.
 - Funzionano anche frasi libere, riconosciute per parole chiave (nessun LLM): "cosa mangio stasera?",
   "pranzo di domani ceci", "cosa devo comprare dopodomani", "spesa per la settimana", "lista spesa settimana prossima",
   "quante calorie a cena", "menu di lunedì", "fra 3 giorni cosa mangio", "merenda", "nota: meno pane a colazione".
