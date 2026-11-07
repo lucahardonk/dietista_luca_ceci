@@ -186,14 +186,16 @@ export function Notes({ profileId, monthIdx }) {
       <div className="note-card">
         <h3>🚫 Esigenze ed esclusioni — {profile.name}</h3>
         <p>
-          <strong>Esigenze del profilo:</strong> {profile.conditions.join(', ')}.
+          <strong>Esigenze del profilo:</strong> {profile.note || '—'}
         </p>
-        <p>
-          <strong>Esclusioni indicate nel piano:</strong> <InlineMd text={plan.summary[1]} />
-        </p>
+        {plan.summary[1] && (
+          <p>
+            <strong>Esclusioni indicate nel piano:</strong> <InlineMd text={plan.summary[1]} />
+          </p>
+        )}
         {conflicts.length > 0 && (
           <div className="warning">
-            <strong>⚠️ Da verificare con il dietista:</strong> il piano Markdown di {profile.name} contiene alimenti che
+            <strong>⚠️ Da verificare con il dietista:</strong> il piano di {profile.name} contiene alimenti che
             normalmente includono {[...new Set(conflicts.flatMap((c) => c.flags))].join(' e ')}:{' '}
             {conflicts.map((c) => `${c.food} (${c.flags.join(', ')})`).join('; ')}. Valutare versioni senza glutine /
             senza lattosio e controllare le etichette: le kcal possono cambiare.

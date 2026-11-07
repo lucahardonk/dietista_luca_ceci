@@ -126,7 +126,7 @@ export default function App() {
       </main>
 
       <footer className="muted small">
-        Bozza non clinica da validare con un dietista. Dati estratti dai piani Markdown in <code>piani/</code>.
+        Bozza non clinica da validare con un dietista. Dati da <code>data/plans.json</code>.
       </footer>
     </div>
   )

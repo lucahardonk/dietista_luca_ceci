@@ -122,6 +122,9 @@ h1, h2, h3, h4 { margin: 0; line-height: 1.2; }
   display: inline-block; margin-left: 6px; font-size: 0.68rem; padding: 0 6px; border-radius: 6px;
   background: var(--warn-bg); border: 1px solid var(--warn-line); color: #7a5300; vertical-align: middle;
 }
+.meal-notes {
+  list-style: none; margin: 8px 0 0; padding: 8px 10px; background: var(--warn-bg); border-radius: 10px; font-size: 0.85rem;
+}
 .meal-card.compact { padding: 10px 12px; }
 .meal-card.compact .items li { grid-template-columns: 1fr auto; }
 .meal-card.compact .item-kcal { grid-column: 2; font-size: 0.75rem; min-width: 0; }

@@ -29,6 +29,16 @@ export default function MealCard({ meal, data, profileId, compact = false }) {
           )
         })}
       </ul>
+      {data.note?.length > 0 && (
+        <ul className="meal-notes">
+          {data.note.map((n, i) => (
+            <li key={i}>
+              📝 {typeof n === 'string' ? n : n.testo}
+              {n.data && <span className="muted"> · {n.data}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
     </article>
   )
 }

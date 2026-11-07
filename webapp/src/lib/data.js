@@ -1,35 +1,73 @@
-import plans from '../data/plans.json'
-
-export { plans }
-
-export const PROFILES = {
-  luca: {
-    id: 'luca',
-    name: 'Luca',
-    target: 2000,
-    color: 'var(--luca)',
-    // Esigenze indicate dall'utente per il profilo
-    conditions: ['Reflusso severo'],
-  },
-  cecilia: {
-    id: 'cecilia',
-    name: 'Cecilia',
-    target: 1600,
-    color: 'var(--cecilia)',
-    conditions: ['Senza glutine', 'Intolleranza al lattosio'],
-  },
-}
+// Unica fonte di verità: data/plans.json alla radice della repo (alias Vite "@data").
+import source from '@data/plans.json'
 
 export const MEALS = [
   { key: 'colazione', label: 'Colazione', icon: '☕' },
-  { key: 'spuntinoMattina', label: 'Spuntino mattina', icon: '🍐' },
+  { key: 'spuntino_mattina', label: 'Spuntino mattina', icon: '🍐' },
   { key: 'pranzo', label: 'Pranzo', icon: '🍝' },
-  { key: 'spuntinoPomeriggio', label: 'Spuntino pomeriggio', icon: '🥝' },
+  { key: 'spuntino_pomeriggio', label: 'Spuntino pomeriggio', icon: '🥝' },
   { key: 'cena', label: 'Cena', icon: '🍲' },
 ]
 
-export const MONTHS = plans.luca.months.map((m) => m.name)
+const MONTH_KEYS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre']
+const DAY_KEYS = ['lunedi', 'martedi', 'mercoledi', 'giovedi', 'venerdi', 'sabato']
 export const DAYS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato']
+export const MONTHS = MONTH_KEYS.map((m) => m[0].toUpperCase() + m.slice(1))
+
+/** "150 g" -> { qty: 150, unit: 'g' }; "Bietole (1600 g)" -> { food, qty, unit } */
+export function parseQuantita(q) {
+  const m = String(q ?? '').trim().match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/)
+  return m ? { qty: Number(m[1].replace(',', '.')), unit: m[2] || '' } : { qty: 0, unit: String(q ?? '') }
+}
+function parseSpesa(s) {
+  const m = String(s).match(/^(.*?)\s*\(([^)]*)\)\s*$/)
+  return m ? { food: m[1], ...parseQuantita(m[2]) } : { food: String(s), qty: 0, unit: '' }
+}
+const round1 = (n) => Math.round(n * 10) / 10
+
+/** Converte lo schema di data/plans.json nella struttura interna usata dai componenti. */
+function adaptProfile(p) {
+  const info = p.info || {}
+  return {
+    title: info.titolo || `Piano alimentare di ${p.nome}`,
+    summary: info.sintesi || [],
+    notes: (info.sezioni || []).map((s) => ({ title: s.titolo, paragraphs: s.paragrafi })),
+    months: MONTH_KEYS.map((mk, mi) => ({
+      name: MONTHS[mi],
+      vegetables: p.stagionalita?.[mk]?.verdura || [],
+      fruits: p.stagionalita?.[mk]?.frutta || [],
+      weeks: ['A', 'B'].map((wk) => {
+        const days = DAY_KEYS.map((dk, di) => {
+          const d = p.piani?.[mk]?.[wk]?.[dk] || {}
+          const meals = {}
+          for (const { key } of MEALS) {
+            const items = (d[key] || []).map((it) => ({ food: it.nome, ...parseQuantita(it.quantita), kcal: Number(it.kcal) || 0 }))
+            meals[key] = { items, kcal: round1(items.reduce((s, it) => s + it.kcal, 0)), note: d.note?.[key] || [] }
+          }
+          const sum = Object.values(meals).reduce((s, m) => s + m.kcal, 0)
+          return { name: DAYS[di], kcal: d.totale_kcal ?? Math.round(sum), meals }
+        })
+        return {
+          id: wk,
+          days,
+          shopping: (p.spesa?.[mk]?.[wk] || []).map(parseSpesa),
+          averageKcal: days.reduce((s, d) => s + d.kcal, 0) / days.length,
+          sundayNote: 'libera, calorie non predeterminate.',
+        }
+      }),
+    })),
+  }
+}
+
+export const plans = Object.fromEntries(Object.entries(source.profili).map(([id, p]) => [id, adaptProfile(p)]))
+
+const COLORS = { luca: 'var(--luca)', cecilia: 'var(--cecilia)' }
+export const PROFILES = Object.fromEntries(
+  Object.entries(source.profili).map(([id, p]) => [
+    id,
+    { id, name: p.nome, target: p.kcal_target, note: p.note || '', exclusions: p.esclusioni || [], color: COLORS[id] || 'var(--brand)' },
+  ]),
+)
 export const DAY_SHORT = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom']
 
 /**
@@ -46,13 +84,9 @@ export const ALLERGEN_FLAGS = {
   'Ricotta vaccina': ['lattosio'],
 }
 
-export const PROFILE_FLAG_MAP = {
-  cecilia: ['glutine', 'lattosio'],
-  luca: [],
-}
-
 export function flagsFor(profileId, food) {
-  const relevant = PROFILE_FLAG_MAP[profileId] || []
+  // Le esclusioni si leggono dal campo "esclusioni" del profilo in data/plans.json
+  const relevant = PROFILES[profileId]?.exclusions || []
   return (ALLERGEN_FLAGS[food] || []).filter((f) => relevant.includes(f))
 }
 
