@@ -10,11 +10,11 @@ Due container, definiti in `docker-compose.yml`:
 Entrambi montano la cartella `./data` della repo: quando dal bot salvi una nota con `/note`,
 `data/plans.json` cambia e la webapp (scheda 📝 Note) si aggiorna da sola.
 
-## 1. Provare il branch
+## 1. Scaricare il progetto
 
 ```bash
-git fetch
-git checkout feature/docker-telegram
+git clone https://github.com/lucahardonk/dietista_luca_ceci.git   # oppure, se già clonato:
+git checkout main && git pull origin main
 ```
 
 ## 2. Configurazione

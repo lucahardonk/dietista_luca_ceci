@@ -13,7 +13,7 @@ L'unica fonte di verità è **`../data/plans.json`** (alla radice della repo): p
 la lista della spesa, la stagionalità o le note di un profilo si modifica solo quel file.
 La webapp lo importa tramite l'alias Vite `@data` (vedi `vite.config.js`); in sviluppo (`npm run dev`)
 le modifiche vengono ricaricate automaticamente, per la build di produzione rilanciare `npm run build`.
-Lo stesso file è letto (e modificato) dal server MCP in `../mcp_server/`.
+Lo stesso file è letto dal bot Telegram (`../telegram_agent/`), che vi aggiunge le note (scheda 📝 Note).
 
 
 ## Sviluppo
