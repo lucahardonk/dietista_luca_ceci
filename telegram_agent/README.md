@@ -26,7 +26,12 @@ Avvio consigliato con Docker: vedi [../DOCKER.md](../DOCKER.md).
 
 - In ogni comando puoi aggiungere il profilo: `/oggi ceci`, `/spesa3 entrambi`.
 - Bottoni rapidi sotto la tastiera: Oggi, Domani, Pranzo, Cena, Kcal, Spesa 3 giorni, Spesa settimana, Nota, Note.
-- Funzionano anche frasi semplici: "cena domani", "cosa devo comprare dopodomani", "spesa settimana", "kcal oggi luca".
+- Funzionano anche frasi libere, riconosciute per parole chiave (nessun LLM): "cosa mangio stasera?",
+  "pranzo di domani ceci", "cosa devo comprare dopodomani", "spesa per la settimana", "lista spesa settimana prossima",
+  "quante calorie a cena", "menu di lunedì", "fra 3 giorni cosa mangio", "merenda", "nota: meno pane a colazione".
+  Nei log compare `🧭 interpretato: {...}` con quello che il bot ha capito.
+- A ogni avvio il bot manda a ogni ID autorizzato un riepilogo dei comandi con la tastiera di bottoni
+  (solo a chi ha già premuto **Avvia** sul bot almeno una volta: Telegram non permette altrimenti).
 - Le liste della spesa calcolano **ogni giorno con il suo mese e la sua settimana A/B**: se il periodo
   attraversa un cambio di settimana o di mese lo vedi nell'intestazione
   (es. `novembre sett. B (sab 28, dom 29) → novembre sett. A (lun 30)`). La domenica (libera) è esclusa.

@@ -93,8 +93,11 @@ def testo_giorno(pid: str, d: date, pasti: Optional[list[str]] = None, intestazi
     return "\n".join(righe)
 
 
+SEP = "\n\n━━━━━━━━━━━━━━\n\n"
+
+
 def menu(chiave: str, d: date, pasti: Optional[list[str]] = None) -> str:
-    return "\n\n".join(testo_giorno(pid, d, pasti) for pid in profili_da(chiave))
+    return SEP.join(testo_giorno(pid, d, pasti) for pid in profili_da(chiave))
 
 
 def menu_prossimi(chiave: str, n: int, pasti: list[str]) -> str:
@@ -133,7 +136,7 @@ def kcal_giorno(chiave: str, d: date) -> str:
             tot = gp.get("totale_kcal", round(dc.kcal_giorno(gp)))
             righe.append(f"🔥 <b>Totale {dc.fmt_kcal(tot)} kcal</b> / obiettivo {dc.fmt_kcal(prof['kcal_target'])}")
         blocchi.append("\n".join(righe))
-    return "\n\n".join(blocchi)
+    return SEP.join(blocchi)
 
 
 def segmenti_piano(date_: list[date]) -> str:
@@ -243,8 +246,11 @@ from telegram import KeyboardButton, ReplyKeyboardMarkup, Update  # noqa: E402
 from telegram.constants import ChatType, ParseMode  # noqa: E402
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters  # noqa: E402
 
-BOTTONI = [["🍽 Oggi", "📅 Domani"], ["🍝 Pranzo", "🌙 Cena", "🔥 Kcal"],
-           ["🛒 Spesa 3 giorni", "🛒 Spesa settimana"], ["📝 Nota", "📋 Note"]]
+BOTTONI = [["🍽 Oggi", "📅 Domani", "📆 Dopodomani"],
+           ["☕ Colazione", "🍝 Pranzo", "🌙 Cena"],
+           ["🔥 Kcal", "🗓 Prossimi 3 giorni"],
+           ["🛒 Spesa domani", "🛒 Spesa 3 giorni", "🛒 Spesa settimana"],
+           ["📝 Nota", "📋 Note", "❓ Aiuto"]]
 TASTIERA = ReplyKeyboardMarkup([[KeyboardButton(t) for t in r] for r in BOTTONI], resize_keyboard=True, is_persistent=True)
 
 AIUTO = """🥗 <b>Dieta Luca &amp; Cecilia</b>
@@ -419,37 +425,149 @@ def _p_start(update, args):
     return AIUTO + f"\n\n👤 Profilo attuale: <b>{e(_chiave(update.effective_user.id))}</b>"
 
 
+# --- comprensione di frasi libere a parole chiave ------------------------------------------
+PAROLE_PASTO = {
+    "colazione": "colazione", "stamattina": "colazione", "brioche": "colazione",
+    "spuntino": "spuntini", "spuntini": "spuntini", "merenda": "spuntini", "snack": "spuntini",
+    "pranzo": "pranzo", "pranzare": "pranzo", "mezzogiorno": "pranzo",
+    "cena": "cena", "cenare": "cena", "stasera": "cena", "sera": "cena",
+}
+PAROLE_SPESA = ("spesa", "comprare", "compro", "comprar", "acquist", "supermercato", "lista")
+PAROLE_KCAL = ("kcal", "calorie", "caloria", "calorico", "calorica")
+PAROLE_MENU = ("mangi", "menu", "menù", "pasti", "pasto", "cucin", "piatto", "cosa c", "dieta", "quanto", "grammi")
+PAROLE_CIAO = ("ciao", "start", "help", "aiuto", "comandi", "salve", "buongiorno", "buonasera", "hey", "ehi")
+# "fra 3 giorni" / "tra 2 gg"
+_RE_FRA = re.compile(r"\b(?:fra|tra)\s+(\d{1,2})\s*(?:giorni|giorno|gg)\b")
+_RE_NUM_GIORNI = re.compile(r"\b(\d{1,2})\s*(?:giorni|giorno|gg)\b")
+
+
+def _tokens(testo: str) -> list[str]:
+    s = dc._norm(testo).replace("_", " ")
+    return [w for w in re.split(r"[^a-z0-9\-]+", s) if w]
+
+
+def capisci(testo: str, oggi_: Optional[date] = None) -> dict:
+    """Testo libero -> intento. Pura e testabile.
+
+    Ritorna {"azione": menu|kcal|spesa|spesa_sett|spesa_prossima|prossimi|note_lista|nota|aiuto|?,
+             "giorno": date|None, "pasti": list|None, "profilo": str|None, "n": int|None}
+    """
+    t = oggi_ or dc.oggi()
+    low = dc._norm(testo).replace("_", " ")
+    tok = _tokens(testo)
+    ris: dict = {"azione": "?", "giorno": None, "pasti": None, "profilo": None, "n": None}
+
+    # profilo
+    for w in tok:
+        if w in PROFILO_PAROLE:
+            ris["profilo"] = PROFILO_PAROLE[w]
+    # giorno (parole intere: "dopodomani" non viene confuso con "domani")
+    m = _RE_FRA.search(low)
+    if m:
+        ris["giorno"] = t + timedelta(days=int(m.group(1)))
+    for w in tok:
+        if w in ("oggi", "stasera", "stamattina", "stamani", "oggigiorno"):
+            ris["giorno"] = t
+        elif w == "domani":
+            ris["giorno"] = t + timedelta(days=1)
+        elif w == "dopodomani":
+            ris["giorno"] = t + timedelta(days=2)
+        elif w == "ieri":
+            ris["giorno"] = t - timedelta(days=1)
+        elif w in dc.GIORNI or (w + "i") in dc.GIORNI:   # "lunedi", "lunedì" → "lunedi"
+            g = dc.GIORNI.index(w if w in dc.GIORNI else w + "i")
+            ris["giorno"] = t + timedelta(days=(g - t.weekday()) % 7)
+        elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", w):
+            try:
+                ris["giorno"] = date.fromisoformat(w)
+            except ValueError:
+                pass
+    # pasti
+    pasti: list[str] = []
+    for w in tok:
+        p = PAROLE_PASTO.get(w)
+        if p == "spuntini":
+            for x in ("spuntino_mattina", "spuntino_pomeriggio"):
+                if x not in pasti:
+                    pasti.append(x)
+        elif p and p not in pasti:
+            pasti.append(p)
+    if pasti:
+        ris["pasti"] = [p for p in dc.PASTI if p in pasti]
+    m = _RE_NUM_GIORNI.search(low)
+    if m and not _RE_FRA.search(low):
+        ris["n"] = int(m.group(1))
+
+    def ha(*chiavi):
+        return any(k in low for k in chiavi)
+
+    if ha("nota", "annota", "appunta", "ricorda") and not ha("note"):
+        ris["azione"] = "nota"
+    elif ha("note", "appunti"):
+        ris["azione"] = "note_lista"
+    elif ha(*PAROLE_SPESA):
+        if ha("prossima settimana", "settimana prossima", "settimana dopo"):
+            ris["azione"] = "spesa_prossima"
+        elif ha("settimana", "settimanale"):
+            ris["azione"] = "spesa_sett"
+        elif ris["n"]:
+            ris["azione"] = "spesa"
+        elif ris["giorno"] is not None:
+            ris["azione"] = "spesa_giorno"
+        else:
+            ris["azione"] = "spesa"
+    elif ha("prossimi"):
+        ris["azione"] = "prossimi"
+    elif ha(*PAROLE_KCAL):
+        ris["azione"] = "kcal"
+    elif ris["pasti"] or ris["giorno"] is not None or ha(*PAROLE_MENU):
+        ris["azione"] = "menu"
+    elif any(w in PAROLE_CIAO for w in tok):
+        ris["azione"] = "aiuto"
+    return ris
+
+
 def instrada_testo(update, testo: str) -> str:
-    """Bottoni della tastiera e frasi semplici ("cena domani", "spesa settimana")."""
+    """Frasi libere: "cosa mangio stasera?", "spesa per domani", "quante calorie a pranzo ceci"."""
     uid = update.effective_user.id
     if uid in _attesa_nota:
         _attesa_nota.discard(uid)
         return _salva_nota(update, testo)
-    t = dc._norm(testo)
-    parole = re.split(r"[\s_]+", re.sub(r"[^\w\s]", " ", testo.lower()))
-    if "nota" in t and "note" not in t:
-        return _p_note(update, [])
-    if "note" in t:
+    c = capisci(testo)
+    chiave = c["profilo"] or _chiave(uid)
+    d = c["giorno"] or dc.oggi()
+    a = c["azione"]
+    log.info("[%d] 🧭 interpretato: %s", uid,
+             {k: (v.isoformat() if isinstance(v, date) else v) for k, v in c.items() if v})
+    if a == "nota":
+        # "nota: il pane è troppo" → salva subito; solo "nota" → aspetta il testo
+        resto = re.sub(r"^\s*(?:📝\s*)?(?:nota|annota|appunta)\b[\s:,-]*", "", testo, flags=re.I).strip()
+        return _salva_nota(update, resto) if resto else _p_note(update, [])
+    if a == "note_lista":
         return testo_note()
-    if "spesa" in t or "compr" in t:
-        if "prossima" in t:
-            return _p_settimana(settimana_prossima)(update, parole)
-        if "settimana" in t:
-            return _p_settimana(settimana_corrente)(update, parole)
-        for w, off in (("dopodomani", 2), ("domani", 1), ("oggi", 0)):
-            if w in t and not re.search(r"\d", t) and sum(x in t for x in ("oggi", "domani", "dopodomani")) == 1:
-                return _p_spesa(off, 1, f"Spesa di {w}")(update, parole)
-        return _p_spesa()(update, parole)
-    if "prossimi" in t:
-        return _p_prossimi(update, parole)
-    if "kcal" in t or "calorie" in t:
-        return _p_kcal(update, parole)
-    pasti = [p for p in ("colazione", "pranzo", "cena") if p in t]
-    if pasti:
-        return _p_menu(pasti=pasti)(update, parole)
-    if any(w in t for w in ("oggi", "domani", "dopodomani", "menu", "mangio")):
-        return _p_menu()(update, parole)
-    return "Non ho capito 🤔 Usa i bottoni qui sotto oppure /help."
+    if a == "spesa_prossima":
+        dd, tit = settimana_prossima()
+        return spesa(chiave, dd, tit)
+    if a == "spesa_sett":
+        dd, tit = settimana_corrente()
+        return spesa(chiave, dd, tit)
+    if a == "spesa_giorno":
+        return spesa(chiave, [d], f"Spesa di {dc.fmt_data(d)}")
+    if a == "spesa":
+        n = max(1, min(c["n"] or 3, dc.MAX_GIORNI_SPESA))
+        return spesa(chiave, date_da_oggi(n), f"Spesa prossimi {n} giorni")
+    if a == "prossimi":
+        return menu_prossimi(chiave, max(1, min(c["n"] or 3, 7)), ["pranzo", "cena"])
+    if a == "kcal":
+        return menu(chiave, d, c["pasti"]) if c["pasti"] else kcal_giorno(chiave, d)
+    if a == "menu":
+        return menu(chiave, d, c["pasti"])
+    if a == "aiuto":
+        return AIUTO
+    return ("🤔 Non ho capito. Prova per esempio:\n"
+            "• <i>cosa mangio stasera?</i>\n• <i>pranzo di domani ceci</i>\n"
+            "• <i>spesa per la settimana</i>\n• <i>quante calorie oggi</i>\n"
+            "• <i>nota: troppo pane a colazione</i>\n\noppure usa i bottoni qui sotto · /help")
 
 
 COMANDI = {
@@ -471,6 +589,9 @@ BOTTONI_MAP = {
     "🍽 Oggi": COMANDI["oggi"], "📅 Domani": COMANDI["domani"], "🍝 Pranzo": COMANDI["pranzo"],
     "🌙 Cena": COMANDI["cena"], "🔥 Kcal": COMANDI["kcal"], "🛒 Spesa 3 giorni": COMANDI["spesa3"],
     "🛒 Spesa settimana": COMANDI["spesa_settimana"], "📝 Nota": COMANDI["note"], "📋 Note": COMANDI["note_lista"],
+    "📆 Dopodomani": COMANDI["dopodomani"], "☕ Colazione": COMANDI["colazione"],
+    "🗓 Prossimi 3 giorni": COMANDI["prossimi"], "🛒 Spesa domani": COMANDI["spesa_domani"],
+    "❓ Aiuto": COMANDI["help"],
 }
 MENU_COMANDI = [
     ("oggi", "Menu completo di oggi"), ("domani", "Menu di domani"), ("pranzo", "Pranzo (es. /pranzo domani)"),
@@ -489,11 +610,36 @@ def _produci_testo(update, args):
     return instrada_testo(update, testo)
 
 
+AVVIO = """🟢 <b>Bot dieta avviato</b>
+
+<b>Comandi rapidi</b>
+🍽 /oggi · /domani · /dopodomani — menu completo (grammi + kcal)
+☕ /colazione · 🍝 /pranzo · 🌙 /cena — un pasto (anche <code>/cena domani</code>)
+🗓 /prossimi — pranzo e cena dei prossimi 3 giorni
+🔥 /kcal — calorie per pasto
+🛒 /spesa_domani · /spesa3 · /spesa_settimana · /spesa_prossima
+📝 /note testo — salva una nota · 📋 /note_lista
+👤 /profilo luca | cecilia | entrambi
+
+<b>Oppure scrivi normalmente</b>, es.:
+<i>cosa mangio stasera?</i> · <i>pranzo di domani ceci</i> · <i>spesa per la settimana</i>
+<i>quante calorie a cena</i> · <i>menu di lunedì</i> · <i>nota: meno pane a colazione</i>
+
+Usa i bottoni qui sotto 👇"""
+
+
 async def _post_init(app: Application) -> None:
     try:
         await app.bot.set_my_commands(MENU_COMANDI)
     except Exception as ex:  # non bloccante
         log.warning("set_my_commands fallito: %s", ex)
+    # riepilogo comandi a ogni avvio (riceve solo chi ha già scritto almeno una volta al bot)
+    for uid in sorted(ALLOWED_IDS):
+        try:
+            await app.bot.send_message(uid, AVVIO, parse_mode=ParseMode.HTML, reply_markup=TASTIERA)
+            log.info("📨 Riepilogo comandi inviato a %s", uid)
+        except Exception as ex:
+            log.warning("📨 Impossibile inviare il riepilogo a %s (hai mai premuto Avvia sul bot?): %s", uid, ex)
 
 
 def main() -> None:
