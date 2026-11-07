@@ -1,6 +1,8 @@
+import { useRef, useState } from 'react'
 import { useLocalStorage } from './lib/hooks'
 import { DAY_SHORT, MONTHS, PROFILES, suggestedWeek, todayIndex } from './lib/data'
 import { DayMenu, Notes, ShoppingList, SideBySide } from './components/Views'
+import plansRaw from '@data/plans.json'
 
 const TABS = [
   { id: 'menu', label: 'Menu', icon: '🍽️' },
@@ -10,9 +12,44 @@ const TABS = [
 ]
 
 const now = new Date()
+const IS_DEV = import.meta.env.DEV
+
+function downloadJson() {
+  const blob = new Blob([JSON.stringify(plansRaw, null, 2)], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  const ts = new Date().toISOString().slice(0, 10)
+  a.download = `plans_backup_${ts}.json`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  // revoca ritardata: alcuni browser annullano il nome file se l'URL sparisce subito
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
 
 export default function App() {
   const [profileId, setProfileId] = useLocalStorage('dieta:profilo', 'luca')
+  const [uploadStatus, setUploadStatus] = useState(null) // null | 'ok' | 'err'
+  const [uploadMsg, setUploadMsg] = useState('')
+  const fileRef = useRef()
+
+  async function handleUpload(e) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setUploadStatus(null)
+    let text
+    try { text = await file.text() } catch { setUploadStatus('err'); setUploadMsg('Impossibile leggere il file.'); return }
+    let parsed
+    try { parsed = JSON.parse(text) } catch { setUploadStatus('err'); setUploadMsg('File non valido: JSON malformato.'); return }
+    if (!parsed?.profili) { setUploadStatus('err'); setUploadMsg('File non valido: campo "profili" mancante.'); return }
+    try {
+      const r = await fetch('/api/upload-plans', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })
+      const data = await r.json()
+      if (data.ok) { setUploadStatus('ok'); setUploadMsg('Piano caricato ✓ — la pagina si aggiornerà automaticamente.') }
+      else { setUploadStatus('err'); setUploadMsg(data.error || 'Errore dal server.') }
+    } catch { setUploadStatus('err'); setUploadMsg('Endpoint non disponibile: riavvia con npm run dev.') }
+  }
   const [tab, setTab] = useLocalStorage('dieta:tab', 'menu')
   const [monthIdx, setMonthIdx] = useLocalStorage('dieta:mese', now.getMonth())
   const [weekId, setWeekId] = useLocalStorage('dieta:settimana', suggestedWeek(now))
@@ -35,10 +72,23 @@ export default function App() {
         <h1>
           <span aria-hidden="true">🥗</span> Piano alimentare
         </h1>
-        <button type="button" className="btn-ghost small" onClick={goToday}>
-          Oggi
-        </button>
+        <div className="topbar-actions">
+          <button type="button" className="btn-ghost small" onClick={goToday}>Oggi</button>
+          <button type="button" className="btn-ghost small" title="Scarica plans.json (backup)" onClick={downloadJson}>⬇ Scarica</button>
+          {IS_DEV && (
+            <>
+              <button type="button" className="btn-ghost small" title="Carica plans.json modificato" onClick={() => { setUploadStatus(null); fileRef.current?.click() }}>⬆ Carica</button>
+              <input ref={fileRef} type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={handleUpload} />
+            </>
+          )}
+        </div>
       </header>
+      {uploadStatus && (
+        <div className={`upload-banner ${uploadStatus}`} role="alert">
+          {uploadMsg}
+          <button type="button" aria-label="Chiudi" onClick={() => setUploadStatus(null)}>✕</button>
+        </div>
+      )}
 
       <nav className="tabs" aria-label="Sezioni">
         {TABS.map((t) => (
