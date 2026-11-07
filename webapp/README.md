@@ -25,3 +25,12 @@ npm run preview  # anteprima della build
 ```
 
 > Bozza non clinica: validare con un dietista.
+
+
+## Backup e caricamento del piano
+
+- **⬇ Scarica**: scarica il piano attuale come `plans_backup_AAAA-MM-GG.json` (backup).
+- **⬆ Carica** (solo con `npm run dev`): sceglie un file JSON, lo valida (JSON valido con il campo
+  `profili`) e **sovrascrive `data/plans.json`** con scrittura atomica; la pagina si aggiorna da sola.
+  Prima di caricare, scarica un backup; dopo, fai commit con git per tenere traccia delle modifiche.
+- Nella build di produzione il piano è incluso nel bundle, quindi "Carica" è nascosto.
