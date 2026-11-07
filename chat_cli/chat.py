@@ -24,8 +24,8 @@ except ImportError:  # pragma: no cover
     ZoneInfo = None
 
 SERVER_PATH = Path(__file__).resolve().parent.parent / "mcp_server" / "server.py"
-DEFAULT_URL = os.environ.get("LLM_URL", "http://192.168.1.35:8081/v1")
-DEFAULT_MODEL = os.environ.get("LLM_MODEL", "gemma")
+DEFAULT_URL = os.environ.get("LLM_URL", "http://192.168.1.35:8082/v1")
+DEFAULT_MODEL = os.environ.get("LLM_MODEL", "qwen")
 MAX_TOOL_ROUNDS = 5
 MAX_TOOL_CHARS = 6000
 MAX_HISTORY = 10  # messaggi oltre al system prompt

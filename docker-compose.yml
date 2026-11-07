@@ -1,0 +1,57 @@
+# Dietista Luca & Cecilia — webapp + agente Telegram
+#
+#   cp .env.example .env        # poi compila token e ID
+#   docker compose up -d --build
+#   docker compose logs -f telegram-agent
+#
+# Entrambi i servizi montano l'INTERA cartella ./data (non il solo plans.json):
+# il server MCP e il bottone "Carica" scrivono in modo atomico (file temporaneo
+# + rename), che su un bind mount di un singolo file non funziona.
+# ":Z" = rietichettatura SELinux (Fedora); su sistemi senza SELinux è innocuo.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  webapp:
+    build:
+      context: .
+      dockerfile: webapp/Dockerfile
+    image: dietista-webapp:latest
+    container_name: dietista-webapp
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./data:/app/data:Z
+    environment:
+      TZ: Europe/Rome
+      # Metti 1 se le modifiche a data/plans.json non vengono rilevate
+      # (watcher a polling, utile su alcuni filesystem/bind mount).
+      VITE_USE_POLLING: "0"
+    logging: *default-logging
+
+  telegram-agent:
+    build:
+      context: .
+      dockerfile: telegram_agent/Dockerfile
+    image: dietista-telegram-agent:latest
+    container_name: dietista-telegram-agent
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false   # senza .env il bot si ferma con un messaggio chiaro
+    volumes:
+      - ./data:/app/data:Z
+    environment:
+      TZ: Europe/Rome
+      DIETA_TZ: Europe/Rome
+      DIETA_PLANS_PATH: /app/data/plans.json
+    # Il bot usa il polling: nessuna porta esposta / in ingresso.
+    # La rete bridge di default raggiunge già la LAN (192.168.1.35:8082) tramite
+    # il NAT dell'host. Se l'LLM non fosse raggiungibile (firewall/rete), usa:
+    #   network_mode: host
+    logging: *default-logging

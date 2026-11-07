@@ -51,6 +51,9 @@ export default defineConfig({
     allowedHosts: true,
     // consente al dev server di leggere ../data (fuori dalla cartella webapp)
     fs: { allow: ['.', dataDir] },
+    // in Docker: VITE_USE_POLLING=1 forza il watcher a polling se i cambi
+    // di data/plans.json sul volume non vengono rilevati
+    watch: { usePolling: process.env.VITE_USE_POLLING === '1' },
   },
   preview: { allowedHosts: true },
   build: { chunkSizeWarningLimit: 1200 },

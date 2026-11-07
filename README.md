@@ -7,6 +7,9 @@ Piani alimentari stagionali di Luca (~2000 kcal) e Cecilia (~1600 kcal).
 | `data/plans.json` | **Unica fonte di verità.** Per aggiornare i piani modificare solo questo file. |
 | `webapp/` | Webapp React (Vite) per consultare menu, spesa e note — vedi `webapp/README.md` |
 | `mcp_server/` | Server MCP Python per usare i piani da un assistente AI — vedi `mcp_server/README.md` |
+| `chat_cli/` | Chat da terminale con l'AI locale (Qwen3.8-27B su `192.168.1.35:8082`) |
+| `telegram_agent/` | Agente AI su Telegram (whitelist di 2 utenti) — vedi `telegram_agent/README.md` |
+| `docker-compose.yml` | Avvio di webapp + agente Telegram in Docker — vedi [DOCKER.md](DOCKER.md) |
 
 ## Struttura di `data/plans.json`
 
@@ -30,7 +33,7 @@ Dopo una modifica, riavviare/ricaricare la webapp (in `npm run dev` si aggiorna 
 
 ## Chat da terminale con AI locale
 
-`chat_cli/` collega un modello locale (llama-server, API OpenAI-compatibile) ai tool MCP. Vedi [chat_cli/README.md](chat_cli/README.md).
+`chat_cli/` collega un modello locale (Qwen3.8-27B su llama-server `http://192.168.1.35:8082/v1`, API OpenAI-compatibile) ai tool MCP. Vedi [chat_cli/README.md](chat_cli/README.md).
 
 ```bash
 uv run --no-project --with "mcp>=1.0.0" --with httpx python chat_cli/chat.py

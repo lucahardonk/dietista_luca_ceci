@@ -1,12 +1,13 @@
 # Chat da terminale con i tool della dieta
 
 Collega un modello locale con API OpenAI-compatibile (es. `llama-server` di llama.cpp) al server MCP in `../mcp_server/`.
+Modello di default: **Qwen3.8-27B** servito da `llama-server` su `192.168.1.35:8082` (nome modello `qwen`, modificabile con `--model` o `LLM_MODEL`).
 Il programma avvia da solo il server MCP, chiede l'elenco dei tool e lo passa al modello: non serve definire niente a mano.
 
 ## 1. Verifica che il modello risponda
 
 ```bash
-curl http://192.168.1.35:8081/v1/models
+curl http://192.168.1.35:8082/v1/models
 ```
 
 `llama-server` deve essere avviato con `--jinja`, altrimenti non gestisce le chiamate ai tool.
@@ -23,7 +24,7 @@ Opzioni utili:
 
 | Opzione | Significato |
 |---|---|
-| `--url http://IP:PORTA/v1` | URL del modello (default `http://192.168.1.35:8081/v1`, oppure variabile `LLM_URL`) |
+| `--url http://IP:PORTA/v1` | URL del modello (default `http://192.168.1.35:8082/v1`, oppure variabile `LLM_URL`) |
 | `-q "cosa mangio oggi?"` | una sola domanda, poi esce |
 | `--tools` | stampa lo schema dei tool che riceve il modello ed esce (non contatta il modello) |
 | `--temperature 0.3` | creatività del modello |
