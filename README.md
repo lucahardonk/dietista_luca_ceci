@@ -28,3 +28,11 @@ Se si cambia un pasto a mano, aggiornare anche `totale_kcal` (il server MCP lo f
 Dopo una modifica, riavviare/ricaricare la webapp (in `npm run dev` si aggiorna da sola).
 
 > Bozza non clinica da validare con un dietista.
+
+## Chat da terminale con AI locale
+
+`chat_cli/` collega un modello locale (llama-server, API OpenAI-compatibile) ai tool MCP. Vedi [chat_cli/README.md](chat_cli/README.md).
+
+```bash
+uv run --no-project --with "mcp>=1.0.0" --with httpx python chat_cli/chat.py
+```
