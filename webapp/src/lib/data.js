@@ -59,6 +59,9 @@ function adaptProfile(p) {
   }
 }
 
+/** Note per migliorare il piano (data/plans.json → note.elenco), l'ultima in fondo. */
+export const planNotes = Array.isArray(source.note?.elenco) ? source.note.elenco : []
+
 export const plans = Object.fromEntries(Object.entries(source.profili).map(([id, p]) => [id, adaptProfile(p)]))
 
 const COLORS = { luca: 'var(--luca)', cecilia: 'var(--cecilia)' }

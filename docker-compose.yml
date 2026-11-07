@@ -1,11 +1,11 @@
-# Dietista Luca & Cecilia — webapp + agente Telegram
+# Dietista Luca & Cecilia — webapp + bot Telegram (a comandi, senza LLM)
 #
 #   cp .env.example .env        # poi compila token e ID
 #   docker compose up -d --build
 #   docker compose logs -f telegram-agent
 #
 # Entrambi i servizi montano l'INTERA cartella ./data (non il solo plans.json):
-# il server MCP e il bottone "Carica" scrivono in modo atomico (file temporaneo
+# il bot (note) e il bottone "Carica" scrivono in modo atomico (file temporaneo
 # + rename), che su un bind mount di un singolo file non funziona.
 # ":Z" = rietichettatura SELinux (Fedora); su sistemi senza SELinux è innocuo.
 
@@ -51,7 +51,4 @@ services:
       DIETA_TZ: Europe/Rome
       DIETA_PLANS_PATH: /app/data/plans.json
     # Il bot usa il polling: nessuna porta esposta / in ingresso.
-    # La rete bridge di default raggiunge già la LAN (192.168.1.35:8082) tramite
-    # il NAT dell'host. Se l'LLM non fosse raggiungibile (firewall/rete), usa:
-    #   network_mode: host
     logging: *default-logging

@@ -1,598 +1,535 @@
 #!/usr/bin/env python3
-"""Telegram bot per il piano alimentare di Luca & Cecilia.
+"""Bot Telegram "Dieta Luca & Cecilia" — bot classico a comandi (nessun LLM).
 
-Collega l'LLM (llama-server, OpenAI-compatible) ai tool MCP della dieta.
-I messaggi in arrivo vengono accettati SOLO in chat private e SOLO dagli
-user_id numerici elencati in ALLOWED_CHAT_IDS (sicurezza). Gruppi e canali
-vengono ignorati; agli sconosciuti il bot non risponde.
+Legge e scrive data/plans.json tramite mcp_server/dieta_core.py (stessa logica
+del server MCP). Risponde solo in chat private agli user_id in ALLOWED_CHAT_IDS.
 
-Variabili d'ambiente richieste:
-  TELEGRAM_TOKEN      token del bot (@BotFather)
-  ALLOWED_CHAT_IDS    user_id Telegram autorizzati, separati da virgola (es. 123456789,987654321)
-
-Variabili opzionali:
-  LLM_URL             URL base llama-server  (default http://192.168.1.35:8082/v1)
-  LLM_MODEL           nome modello           (default qwen)
-  LLM_TEMPERATURE     temperatura LLM        (default 0.3)
-  DIETA_PLANS_PATH    percorso plans.json    (default /app/data/plans.json)
-  MCP_SERVER_PATH     percorso server.py MCP (default /app/mcp_server/server.py)
-  LLM_CTX             contesto se /props non risponde (default 8192)
-  CTX_RESET_RATIO     soglia di reset automatico cronologia (default 0.8)
-  LLM_THINKING        on/off, default off (per chat: /think on|off)
-  MAX_TOOL_CHARS      max caratteri per risultato tool (default 3500)
-  LOG_FULL            1 = logga le risposte per intero
-
-Log strutturati su stdout: timestamp | livello | [chat_id] azione
+Variabili d'ambiente:
+  TELEGRAM_TOKEN      token di @BotFather (obbligatorio)
+  ALLOWED_CHAT_IDS    user_id autorizzati, separati da virgola (obbligatorio)
+  CHAT_PROFILI        opzionale, profilo di default per utente: 111111111:luca,222222222:cecilia
+                      (chi non è elencato vede entrambi i profili)
+  DIETA_PLANS_PATH    percorso di plans.json (default ../data/plans.json)
 """
 from __future__ import annotations
 
-import asyncio
-import json
+import html
 import logging
 import os
 import re
-import signal
 import sys
-import time
-from collections import defaultdict
-from datetime import datetime
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Optional
 
-import httpx
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
-from telegram import Update
-from telegram.constants import ChatAction, ChatType
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+# dieta_core.py sta in mcp_server/: accanto al bot (immagine Docker) o nella cartella padre (repo)
+_HERE = Path(__file__).resolve().parent
+for _cand in (_HERE / "mcp_server", _HERE.parent / "mcp_server"):
+    if (_cand / "dieta_core.py").exists():
+        sys.path.insert(0, str(_cand))
+        break
+import dieta_core as dc  # noqa: E402
 
-try:
-    from zoneinfo import ZoneInfo
-    _TZ = ZoneInfo("Europe/Rome")
-except Exception:
-    _TZ = None
-
-# ---------------------------------------------------------------------------
-# Logging strutturato
-# ---------------------------------------------------------------------------
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)-5s | %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-    stream=sys.stdout,
-)
-# Silenzia i log molto verbosi delle librerie esterne
+logging.basicConfig(format="%(asctime)s [%(levelname)s] %(message)s", level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("telegram").setLevel(logging.WARNING)
-logging.getLogger("apscheduler").setLevel(logging.WARNING)
 log = logging.getLogger("dieta-bot")
 
-# ---------------------------------------------------------------------------
-# Configurazione da variabili d'ambiente
-# ---------------------------------------------------------------------------
-def _require_env(name: str) -> str:
-    val = os.environ.get(name, "").strip()
-    if not val:
-        log.error("Variabile d'ambiente obbligatoria mancante: %s", name)
-        sys.exit(1)
-    return val
+ENTRAMBI = "entrambi"
+ICONE = {"colazione": "☕", "spuntino_mattina": "🍐", "pranzo": "🍝", "spuntino_pomeriggio": "🥝", "cena": "🌙"}
+GIORNI_BREVI = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]
+MAX_MSG = 4000
 
-TELEGRAM_TOKEN: str = _require_env("TELEGRAM_TOKEN")
-
-_raw_ids = os.environ.get("ALLOWED_CHAT_IDS", "").strip()
-ALLOWED_IDS: set[int] = {int(x.strip()) for x in _raw_ids.split(",") if x.strip().isdigit()}
-if not ALLOWED_IDS:
-    log.error(
-        "ALLOWED_CHAT_IDS non impostato o non valido. "
-        "Imposta la variabile con gli ID Telegram autorizzati (es. 123456789,987654321)."
-    )
-    sys.exit(1)
-
-LLM_URL: str = os.environ.get("LLM_URL", "http://192.168.1.35:8082/v1").rstrip("/")
-LLM_MODEL: str = os.environ.get("LLM_MODEL", "qwen")
-LLM_TEMPERATURE: float = float(os.environ.get("LLM_TEMPERATURE", "0.3"))
-PLANS_PATH: str = os.environ.get("DIETA_PLANS_PATH", "/app/data/plans.json")
-MCP_SERVER_PATH: Path = Path(os.environ.get("MCP_SERVER_PATH", "/app/mcp_server/server.py"))
-
-def _env_bool(name: str, default: bool) -> bool:
-    val = os.environ.get(name, "").strip().lower()
-    if not val:
-        return default
-    return val in ("1", "on", "true", "yes", "si", "sì")
+# stato in memoria (si azzera al riavvio; il default stabile si imposta con CHAT_PROFILI)
+_profilo_chat: dict[int, str] = {}
+_attesa_nota: set[int] = set()
+ALLOWED_IDS: set[int] = set()
+PROFILI_DEFAULT: dict[int, str] = {}
 
 
-MAX_TOOL_ROUNDS = 5
-MAX_TOOL_CHARS = int(os.environ.get("MAX_TOOL_CHARS", "3500"))
-MAX_HISTORY = 10          # messaggi user/assistant oltre al system prompt
-MAX_TG_MSG = 4000         # Telegram: limite 4096, usiamo 4000 con margine
-LLM_CTX_FALLBACK = int(os.environ.get("LLM_CTX", "8192"))
-CTX_RESET_RATIO = float(os.environ.get("CTX_RESET_RATIO", "0.8"))
-THINKING_DEFAULT = _env_bool("LLM_THINKING", False)
-LOG_FULL = _env_bool("LOG_FULL", False)
-
-_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
-
-GIORNI = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"]
-MESI = [
-    "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
-    "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre",
-]
-
-# Stato globale (accesso solo dall'event loop principale)
-histories: dict[int, list[dict]] = defaultdict(list)
-ctx_used: dict[int, int] = {}            # ultimo totale token (prompt+completion) per chat
-thinking: dict[int, bool] = {}           # override /think per chat
-LLM_CTX: int = LLM_CTX_FALLBACK          # aggiornato all'avvio da /props di llama-server
-mcp_tools_global: list[dict] = []
-_mcp_session: Optional[ClientSession] = None
-_http_client: Optional[httpx.AsyncClient] = None
-_mcp_lock = asyncio.Lock()   # serializza le chiamate MCP (stdio è single-threaded)
+# =========================================================================== formattazione (pura, testabile)
+def e(s) -> str:
+    return html.escape(str(s), quote=False)
 
 
-# ---------------------------------------------------------------------------
-# Utility agente (riproduce chat_cli/chat.py adattato per Telegram)
-# ---------------------------------------------------------------------------
-def _system_prompt() -> str:
-    now = datetime.now(_TZ) if _TZ else datetime.now()
-    data = f"{GIORNI[now.weekday()]} {now.day} {MESI[now.month - 1]} {now.year}"
-    return (
-        "Sei l'assistente per i piani alimentari di Luca e Cecilia. "
-        f"Oggi è {data}. "
-        "Per qualsiasi dato su menu, spesa, calorie, stagionalità o note usa SEMPRE i tool disponibili: "
-        "non inventare alimenti, quantità o calorie. "
-        "I profili validi sono 'luca' e 'cecilia'. Se l'utente non specifica il profilo e la domanda "
-        "riguarda entrambi, usa i tool comuni o chiedi. "
-        "Prima di modificare un pasto, riepiloga cosa cambierai. "
-        "Rispondi in italiano, in modo conciso e ordinato."
-    )
+def etichetta_data(d: date) -> str:
+    """'Sabato 7 novembre · novembre sett. A' — il mese/settimana del piano vale per quella data."""
+    return f"{dc.fmt_data(d)} · piano {dc.MESI[d.month - 1]} sett. {dc.settimana_per_data(d)}"
 
 
-def _schema_of(tool) -> dict:
-    return getattr(tool, "input_schema", None) or getattr(tool, "inputSchema", None) or {"type": "object", "properties": {}}
+def profili_da(chiave: str) -> list[str]:
+    dati = dc.carica()
+    if chiave == ENTRAMBI:
+        return list(dati["profili"])
+    return [dc.get_profilo(dati, chiave)[0]]
 
 
-def _to_openai_tools(tools) -> list[dict]:
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": t.name,
-                "description": t.description or "",
-                "parameters": _schema_of(t),
-            },
-        }
-        for t in tools
-    ]
+def righe_pasto(gp: dict, pasto: str) -> list[str]:
+    items = gp.get(pasto, [])
+    out = [f"{ICONE[pasto]} <b>{dc.PASTI_LABEL[pasto]}</b> — {dc.fmt_kcal(dc.kcal_pasto(items))} kcal"]
+    out += [f"  • {e(it['nome'])}: <b>{e(it['quantita'])}</b> · {dc.fmt_kcal(float(it.get('kcal') or 0))} kcal" for it in items]
+    for n in gp.get("note", {}).get(pasto, []):
+        testo = n.get("testo") if isinstance(n, dict) else n
+        out.append(f"  📝 <i>{e(testo)}</i>")
+    return out
 
 
-def _parse_args_json(raw) -> dict:
-    if raw is None or raw == "":
-        return {}
-    if isinstance(raw, dict):
-        return raw
-    val = json.loads(raw)
-    if not isinstance(val, dict):
-        raise ValueError(f"argomenti non validi: {raw!r}")
-    return val
+def testo_giorno(pid: str, d: date, pasti: Optional[list[str]] = None, intestazione: bool = True) -> str:
+    dati = dc.carica()
+    _, prof = dc.get_profilo(dati, pid)
+    righe = [f"👤 <b>{e(prof['nome'])}</b> — {etichetta_data(d)}"] if intestazione else []
+    gp = dc.giorno_piano(prof, d)
+    if gp is None:
+        righe.append("🎉 Domenica libera: calorie non predeterminate.")
+        return "\n".join(righe)
+    pasti = pasti or dc.PASTI
+    for p in pasti:
+        righe += righe_pasto(gp, p)
+    if pasti == dc.PASTI:
+        tot = gp.get("totale_kcal", round(dc.kcal_giorno(gp)))
+        righe.append(f"🔥 <b>Totale: {dc.fmt_kcal(tot)} kcal</b> (obiettivo {dc.fmt_kcal(prof['kcal_target'])})")
+    elif len(pasti) > 1:
+        righe.append(f"🔥 Totale {' + '.join(dc.PASTI_LABEL[p].lower() for p in pasti)}: "
+                     f"<b>{dc.fmt_kcal(sum(dc.kcal_pasto(gp.get(p, [])) for p in pasti))} kcal</b>")
+    return "\n".join(righe)
 
 
-def _tool_result_text(result) -> str:
-    parts = []
-    for c in getattr(result, "content", None) or []:
-        text = getattr(c, "text", None)
-        parts.append(text if text is not None else str(c))
-    text = "\n".join(parts).strip() or "(nessun output)"
-    if getattr(result, "is_error", False) or getattr(result, "isError", False):
-        text = "❌ Errore del tool: " + text
-    if len(text) > MAX_TOOL_CHARS:
-        text = text[:MAX_TOOL_CHARS] + "\n[... risultato troncato]"
-    return text
+def menu(chiave: str, d: date, pasti: Optional[list[str]] = None) -> str:
+    return "\n\n".join(testo_giorno(pid, d, pasti) for pid in profili_da(chiave))
 
 
-def _trim_history(messages: list[dict]) -> list[dict]:
-    system, rest = messages[0], messages[1:]
-    if len(rest) <= MAX_HISTORY:
-        return messages
-    rest = rest[-MAX_HISTORY:]
-    while rest and rest[0].get("role") != "user":
-        rest.pop(0)
-    return [system] + rest
+def menu_prossimi(chiave: str, n: int, pasti: list[str]) -> str:
+    blocchi = []
+    for i in range(n):
+        d = dc.oggi() + timedelta(days=i)
+        blocchi.append(f"📅 <b>{etichetta_data(d)}</b>")
+        for pid in profili_da(chiave):
+            _, prof = dc.get_profilo(dc.carica(), pid)
+            gp = dc.giorno_piano(prof, d)
+            if gp is None:
+                blocchi.append(f"👤 {e(prof['nome'])}: 🎉 domenica libera")
+                continue
+            righe = [f"👤 <b>{e(prof['nome'])}</b>"]
+            for p in pasti:
+                items = gp.get(p, [])
+                righe.append(f"{ICONE[p]} {dc.PASTI_LABEL[p]} ({dc.fmt_kcal(dc.kcal_pasto(items))} kcal): "
+                             + "; ".join(f"{e(it['nome'])} {e(it['quantita'])}" for it in items))
+            blocchi.append("\n".join(righe))
+    return "\n\n".join(blocchi)
 
 
-class ErroreLLM(Exception):
-    pass
+def kcal_giorno(chiave: str, d: date) -> str:
+    blocchi = []
+    for pid in profili_da(chiave):
+        _, prof = dc.get_profilo(dc.carica(), pid)
+        gp = dc.giorno_piano(prof, d)
+        righe = [f"👤 <b>{e(prof['nome'])}</b> — {etichetta_data(d)}"]
+        if gp is None:
+            righe.append("🎉 Domenica libera.")
+        else:
+            for p in dc.PASTI:
+                items = gp.get(p, [])
+                righe.append(f"{ICONE[p]} {dc.PASTI_LABEL[p]}: <b>{dc.fmt_kcal(dc.kcal_pasto(items))} kcal</b>"
+                             f" <i>({', '.join(e(it['nome']) + ' ' + e(it['quantita']) for it in items)})</i>")
+            tot = gp.get("totale_kcal", round(dc.kcal_giorno(gp)))
+            righe.append(f"🔥 <b>Totale {dc.fmt_kcal(tot)} kcal</b> / obiettivo {dc.fmt_kcal(prof['kcal_target'])}")
+        blocchi.append("\n".join(righe))
+    return "\n\n".join(blocchi)
 
 
-class ErroreContesto(ErroreLLM):
-    """llama-server ha rifiutato la richiesta perché supera il contesto."""
+def segmenti_piano(date_: list[date]) -> str:
+    """Raggruppa le date per mese/settimana del piano: evidenzia i cambi di settimana A↔B e di mese."""
+    seg: list[tuple[str, list[date]]] = []
+    for d in date_:
+        k = f"{dc.MESI[d.month - 1]} sett. {dc.settimana_per_data(d)}"
+        if seg and seg[-1][0] == k:
+            seg[-1][1].append(d)
+        else:
+            seg.append((k, [d]))
+    parti = []
+    for k, ds in seg:
+        g = ", ".join(f"{GIORNI_BREVI[x.weekday()]} {x.day}" for x in ds)
+        parti.append(f"{k} ({g})")
+    return " → ".join(parti)
 
 
-def _reset_history(chat_id: int) -> None:
-    histories[chat_id] = [{"role": "system", "content": _system_prompt()}]
-    ctx_used[chat_id] = 0
+def spesa(chiave: str, date_: list[date], titolo: str) -> str:
+    dati = dc.carica()
+    pids = profili_da(chiave)
+    per_prof = {dati["profili"][p]["nome"]: dc.aggrega(dati["profili"][p], date_) for p in pids}
+    chiavi = sorted({k for agg in per_prof.values() for k in agg}, key=lambda k: (k[0].lower(), k[1]))
+    dom = [d for d in date_ if d.weekday() == 6]
+    righe = [f"🛒 <b>{e(titolo)}</b> — {' + '.join(e(n) for n in per_prof)}",
+             f"<i>{e(segmenti_piano(date_))}</i>"]
+    if dom:
+        righe.append("<i>Domenica libera esclusa.</i>")
+    if not chiavi:
+        righe.append("Niente da comprare: nessun pasto previsto nel periodo.")
+        return "\n".join(righe)
+    for nome, u in chiavi:
+        parti = {n: agg[(nome, u)] for n, agg in per_prof.items() if (nome, u) in agg}
+        tot = sum(parti.values())
+        dettaglio = ""
+        if len(per_prof) > 1:
+            dettaglio = (" <i>(" + " + ".join(f"{e(n[0])} {dc.fmt_num(q)}" for n, q in parti.items()) + ")</i>"
+                         if len(parti) > 1 else f" <i>(solo {e(next(iter(parti)))})</i>")
+        righe.append(f"▫️ {e(nome)}: <b>{dc.fmt_num(tot)} {e(u)}</b>{dettaglio}")
+    righe.append("<i>Pesi netti (parte edibile, legumi cotti scolati): considera scarti e confezioni.</i>")
+    return "\n".join(righe)
 
 
-def _thinking_on(chat_id: int) -> bool:
-    return thinking.get(chat_id, THINKING_DEFAULT)
+def date_da_oggi(n: int, offset: int = 0) -> list[date]:
+    t = dc.oggi()
+    return [t + timedelta(days=offset + i) for i in range(n)]
 
 
-def _clean_content(text: Optional[str]) -> str:
-    """Rimuove eventuali blocchi <think>…</think> rimasti nel testo finale."""
-    text = text or ""
-    text = _THINK_RE.sub("", text)
-    if "</think>" in text:                    # tag di apertura nel template, chiusura nel testo
-        text = text.split("</think>")[-1]
-    return text.strip()
+def settimana_corrente() -> tuple[list[date], str]:
+    """Lunedì–sabato della settimana in corso; di domenica si passa alla settimana che inizia domani."""
+    t = dc.oggi()
+    lun = t + timedelta(days=1) if t.weekday() == 6 else t - timedelta(days=t.weekday())
+    return [lun + timedelta(days=i) for i in range(6)], "Spesa della settimana"
 
 
-async def fetch_ctx_size() -> int:
-    """Legge n_ctx da GET /props di llama-server; fallback su LLM_CTX."""
-    base = LLM_URL[:-3] if LLM_URL.endswith("/v1") else LLM_URL
-    try:
-        r = await _http_client.get(f"{base}/props", timeout=10.0)
-        data = r.json()
-        n = (data.get("default_generation_settings") or {}).get("n_ctx") or data.get("n_ctx")
-        if n:
-            return int(n)
-        log.warning("/props non contiene n_ctx: uso LLM_CTX=%d", LLM_CTX_FALLBACK)
-    except Exception as e:  # noqa: BLE001
-        log.warning("Impossibile leggere %s/props (%s): uso LLM_CTX=%d", base, e, LLM_CTX_FALLBACK)
-    return LLM_CTX_FALLBACK
+def settimana_prossima() -> tuple[list[date], str]:
+    t = dc.oggi()
+    lun = t - timedelta(days=t.weekday()) + timedelta(days=7)
+    if t.weekday() == 6:
+        lun += timedelta(days=7)
+    return [lun + timedelta(days=i) for i in range(6)], "Spesa della settimana prossima"
 
 
-async def _call_llm(messages: list[dict], tools: list[dict], think: bool) -> dict:
-    """Chiama llama-server. Ritorna {message, finish_reason, usage, elapsed}."""
-    url = f"{LLM_URL}/chat/completions"
-    payload: dict = {
-        "model": LLM_MODEL,
-        "messages": messages,
-        "temperature": LLM_TEMPERATURE,
-        "chat_template_kwargs": {"enable_thinking": think},
-    }
-    if tools:
-        payload["tools"] = tools
-        payload["tool_choice"] = "auto"
-    t0 = time.monotonic()
-    try:
-        r = await _http_client.post(url, json=payload)
-    except httpx.HTTPError as e:
-        raise ErroreLLM(f"Impossibile contattare l'LLM su {url}: {e.__class__.__name__}: {e}")
-    elapsed = time.monotonic() - t0
-    if r.status_code != 200:
-        body = r.text[:400]
-        low = body.lower()
-        if r.status_code == 400 and ("context" in low or "exceed" in low):
-            raise ErroreContesto(f"LLM HTTP 400 (contesto superato): {body}")
-        raise ErroreLLM(f"LLM HTTP {r.status_code}: {body}")
-    try:
-        data = r.json()
-        choice = data["choices"][0]
-        return {
-            "message": choice["message"],
-            "finish_reason": choice.get("finish_reason"),
-            "usage": data.get("usage") or {},
-            "elapsed": elapsed,
-        }
-    except (ValueError, KeyError, IndexError):
-        raise ErroreLLM(f"Risposta inattesa dall'LLM: {r.text[:400]}")
+def testo_note(ultime: int = 15) -> str:
+    note = dc.leggi_note()
+    if not note:
+        return "📋 Nessuna nota salvata. Aggiungine una con <code>/note testo</code>."
+    righe = [f"📋 <b>Note per migliorare il piano</b> ({len(note)}, l'ultima in fondo)"]
+    if len(note) > ultime:
+        righe.append(f"<i>… mostro le ultime {ultime}</i>")
+    for n in note[-ultime:]:
+        righe.append(f"• <i>{e(n.get('data', ''))} · {e(n.get('autore', '?'))}</i>\n  {e(n.get('testo', ''))}")
+    return "\n".join(righe)
 
 
-def _track_usage(chat_id: int, res: dict, think: bool) -> None:
-    usage = res["usage"]
-    total = int(usage.get("total_tokens") or
-                (usage.get("prompt_tokens") or 0) + (usage.get("completion_tokens") or 0))
-    if total:
-        ctx_used[chat_id] = total
-    reasoning = res["message"].get("reasoning_content") or ""
-    log.info(
-        "[%d] ⏱️ LLM %.1fs  finish=%s  thinking=%s%s  📊 contesto %d/%d (%d%%)",
-        chat_id, res["elapsed"], res["finish_reason"], "on" if think else "off",
-        f" (reasoning {len(reasoning)} car.)" if reasoning else "",
-        total, LLM_CTX, round(100 * total / LLM_CTX) if LLM_CTX else 0,
-    )
+# =========================================================================== parsing argomenti
+GIORNO_PAROLE = {"oggi": 0, "domani": 1, "dopodomani": 2}
+PROFILO_PAROLE = {"luca": "luca", "cecilia": "cecilia", "ceci": "cecilia",
+                  "entrambi": ENTRAMBI, "tutti": ENTRAMBI, "noi": ENTRAMBI, "insieme": ENTRAMBI}
 
 
-def _compact_turn(messages: list[dict], turn_start: int, limit: int = 1500) -> list[dict]:
-    """System + domanda corrente + messaggi del turno con risultati tool troncati."""
-    compact = [messages[0]] + [dict(m) for m in messages[turn_start - 1:]]
-    for m in compact:
-        if m.get("role") == "tool" and len(m.get("content") or "") > limit:
-            m["content"] = m["content"][:limit] + "\n[... troncato per spazio]"
-    # rimuove un eventuale assistant finale vuoto
-    if compact and compact[-1].get("role") == "assistant" and not compact[-1].get("tool_calls"):
-        compact.pop()
-    return compact
-
-
-async def _agent_loop(chat_id: int, question: str, think: bool) -> str:
-    if not histories[chat_id]:
-        _reset_history(chat_id)
-    messages = histories[chat_id]
-    messages.append({"role": "user", "content": question})
-    messages[:] = _trim_history(messages)
-    turn_start = len(messages)          # indice subito dopo la domanda corrente
-
-    for round_n in range(MAX_TOOL_ROUNDS + 1):
-        res = await _call_llm(messages, mcp_tools_global, think)
-        _track_usage(chat_id, res, think)
-        msg = res["message"]
-        tool_calls = msg.get("tool_calls") or []
-        content = _clean_content(msg.get("content"))
-        assistant: dict = {"role": "assistant", "content": content}
-        if tool_calls:
-            assistant["tool_calls"] = tool_calls
-        messages.append(assistant)
-
-        if not tool_calls:
-            if content:
-                return content
-            reasoning = msg.get("reasoning_content") or ""
-            log.warning(
-                "[%d] ⚠️ Risposta vuota: finish=%s reasoning=%d car. token=%s — "
-                "riprovo con contesto compattato e thinking off",
-                chat_id, res["finish_reason"], len(reasoning), res["usage"],
-            )
-            compact = _compact_turn(messages, turn_start)
-            res2 = await _call_llm(compact, [], think=False)
-            _track_usage(chat_id, res2, False)
-            content2 = _clean_content(res2["message"].get("content"))
-            if content2:
-                # la cronologia diventa quella compattata: evita di riempire di nuovo il contesto
-                messages[:] = compact + [{"role": "assistant", "content": content2}]
-                return content2
-            log.error("[%d] ❌ Anche il retry è vuoto (finish=%s)", chat_id, res2["finish_reason"])
-            messages.pop()  # non salvare un assistant vuoto
-            return (
-                "⚠️ Il modello non è riuscito a rispondere: probabilmente il contesto "
-                f"({LLM_CTX} token) è troppo piccolo per questa richiesta. "
-                "Prova /reset, chiedi un profilo alla volta, oppure avvia llama-server con -c 32768."
-            )
-
-        log.info("[%d] LLM round %d: %d tool call(s)", chat_id, round_n + 1, len(tool_calls))
-        for i, tc in enumerate(tool_calls):
-            fn = tc.get("function", {})
-            name = fn.get("name", "?")
-            call_id = tc.get("id") or f"call_{i}"
-            tc.setdefault("id", call_id)
+def parse_parole(parole: list[str], chiave_default: str) -> tuple[str, date, Optional[int]]:
+    """Da argomenti/testo libero estrae (profilo, data, numero). Ignora le parole sconosciute."""
+    chiave, d, num = chiave_default, dc.oggi(), None
+    for raw in parole:
+        w = dc._norm(raw).strip("_?!.,")
+        if w in PROFILO_PAROLE:
+            chiave = PROFILO_PAROLE[w]
+        elif w in GIORNO_PAROLE:
+            d = dc.oggi() + timedelta(days=GIORNO_PAROLE[w])
+        elif w in dc.GIORNI:
+            # prossimo giorno con quel nome (oggi incluso)
+            t = dc.oggi()
+            d = t + timedelta(days=(dc.GIORNI.index(w) - t.weekday()) % 7)
+        elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", w.replace("_", "-")):
             try:
-                arguments = _parse_args_json(fn.get("arguments"))
-                log.info("[%d] 🔧 %s(%s)", chat_id, name, json.dumps(arguments, ensure_ascii=False))
-                async with _mcp_lock:
-                    raw_result = await _mcp_session.call_tool(name, arguments)
-                result = _tool_result_text(raw_result)
-            except Exception as e:  # noqa: BLE001
-                result = f"❌ Errore nell'esecuzione di {name}: {e}"
-                log.warning("[%d] tool error %s: %s", chat_id, name, e)
-            messages.append({
-                "role": "tool",
-                "tool_call_id": call_id,
-                "name": name,
-                "content": result,
-            })
-
-    return "⚠️ Troppe chiamate ai tool consecutive. Prova a riformulare la domanda."
+                d = date.fromisoformat(w.replace("_", "-"))
+            except ValueError:
+                pass
+        elif w.isdigit():
+            num = int(w)
+    return chiave, d, num
 
 
-async def _agent_ask(chat_id: int, question: str) -> tuple[str, list[str]]:
-    """Risponde a `question`. Ritorna (risposta, avvisi da inviare dopo la risposta)."""
-    notices: list[str] = []
-    think = _thinking_on(chat_id)
-    try:
-        answer = await _agent_loop(chat_id, question, think)
-    except ErroreContesto as e:
-        log.warning("[%d] 🧹 %s — azzero la cronologia e riprovo", chat_id, e)
-        _reset_history(chat_id)
-        notices.append("🧹 Contesto pieno: ho azzerato la cronologia e ho riprovato.")
-        answer = await _agent_loop(chat_id, question, think=False)
+# =========================================================================== Telegram
+from telegram import KeyboardButton, ReplyKeyboardMarkup, Update  # noqa: E402
+from telegram.constants import ChatType, ParseMode  # noqa: E402
+from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters  # noqa: E402
 
-    used = ctx_used.get(chat_id, 0)
-    if LLM_CTX and used >= CTX_RESET_RATIO * LLM_CTX:
-        log.info("[%d] 🧹 Contesto al %d%% (≥ %d%%): cronologia azzerata",
-                 chat_id, round(100 * used / LLM_CTX), round(100 * CTX_RESET_RATIO))
-        _reset_history(chat_id)
-        notices.append(
-            f"🧹 Contesto al {round(100 * used / LLM_CTX)}%: ho azzerato la cronologia "
-            "(la prossima domanda riparte da zero)."
-        )
-    return answer, notices
+BOTTONI = [["🍽 Oggi", "📅 Domani"], ["🍝 Pranzo", "🌙 Cena", "🔥 Kcal"],
+           ["🛒 Spesa 3 giorni", "🛒 Spesa settimana"], ["📝 Nota", "📋 Note"]]
+TASTIERA = ReplyKeyboardMarkup([[KeyboardButton(t) for t in r] for r in BOTTONI], resize_keyboard=True, is_persistent=True)
+
+AIUTO = """🥗 <b>Dieta Luca &amp; Cecilia</b>
+
+<b>Menu</b>
+/oggi · /domani · /dopodomani — menu completo con grammi e kcal
+/colazione · /pranzo · /cena — un pasto (es. <code>/cena domani</code>)
+/prossimi — pranzo e cena dei prossimi 3 giorni (<code>/prossimi 5</code>)
+/kcal — calorie per pasto e totale (<code>/kcal domani</code>)
+
+<b>Spesa</b> (tiene conto dei cambi di settimana A/B e di mese)
+/spesa_oggi · /spesa_domani · /spesa_dopodomani
+/spesa3 — oggi + domani + dopodomani
+/spesa — prossimi N giorni (<code>/spesa 5</code>, default 3)
+/spesa_settimana — lunedì–sabato di questa settimana
+/spesa_prossima — settimana prossima
+
+<b>Note</b>
+/note testo — salva una nota per migliorare il piano
+/note_lista — mostra le note salvate
+
+<b>Profilo</b>
+/profilo luca | cecilia | entrambi — chi mostrare di default
+In ogni comando puoi aggiungere il nome: <code>/oggi ceci</code>, <code>/spesa3 entrambi</code>.
+Puoi anche scrivere: "cena domani", "spesa settimana", "kcal oggi luca"."""
 
 
-# ---------------------------------------------------------------------------
-# Sicurezza: whitelist chat_id e user_id
-# ---------------------------------------------------------------------------
 def _is_allowed(update: Update) -> bool:
-    """Accetta solo chat PRIVATE di utenti presenti in ALLOWED_CHAT_IDS.
-
-    - gruppi, supergruppi e canali vengono sempre ignorati (anche se un
-      membro autorizzato vi aggiunge il bot);
-    - il controllo usa gli ID numerici (immutabili), mai lo username;
-    - agli utenti non autorizzati NON si risponde, per non rivelare che il
-      bot è attivo: l'accesso negato viene solo registrato nei log.
-    """
-    user = update.effective_user
-    chat = update.effective_chat
-    user_id = user.id if user else None
-    chat_id = chat.id if chat else None
-    username = user.username if user and user.username else "N/A"
-
+    """Solo chat PRIVATE di user_id in ALLOWED_CHAT_IDS; ai non autorizzati non si risponde."""
+    user, chat = update.effective_user, update.effective_chat
+    uid = user.id if user else None
+    uname = user.username if user and user.username else "N/A"
     if chat is None or chat.type != ChatType.PRIVATE:
-        log.warning(
-            "🚫 Ignorato messaggio da chat non privata: tipo=%s chat_id=%s user_id=%s username=%s",
-            chat.type if chat else "N/A", chat_id, user_id, username,
-        )
+        log.warning("🚫 Ignorato messaggio da chat non privata: tipo=%s user_id=%s username=%s",
+                    chat.type if chat else "N/A", uid, uname)
         return False
-
-    if user_id is None or user_id not in ALLOWED_IDS:
-        log.warning(
-            "🚫 Accesso negato: user_id=%s chat_id=%s username=%s",
-            user_id, chat_id, username,
-        )
+    if uid is None or uid not in ALLOWED_IDS:
+        log.warning("🚫 Accesso negato: user_id=%s username=%s", uid, uname)
         return False
     return True
 
 
-# ---------------------------------------------------------------------------
-# Telegram handlers
-# ---------------------------------------------------------------------------
-async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if not _is_allowed(update):
-        return
-    cid = update.effective_chat.id
-    _reset_history(cid)
-    log.info("[%d] /start — cronologia azzerata", cid)
-    await update.message.reply_text(
-        "👋 Ciao! Sono il tuo assistente per i piani alimentari di Luca e Cecilia.\n\n"
-        "Puoi chiedermi:\n"
-        "• cosa mangio oggi?\n"
-        "• la lista della spesa\n"
-        "• le calorie di un pasto\n"
-        "• modifiche al piano\n\n"
-        "Usa /reset per azzerare la conversazione, /think on|off per il ragionamento."
-    )
+def _chiave(uid: int) -> str:
+    return _profilo_chat.get(uid) or PROFILI_DEFAULT.get(uid) or ENTRAMBI
 
 
-async def cmd_reset(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if not _is_allowed(update):
-        return
-    cid = update.effective_chat.id
-    _reset_history(cid)
-    log.info("[%d] /reset — cronologia azzerata", cid)
-    await update.message.reply_text("🧹 Cronologia azzerata.")
+def _autore(update: Update) -> str:
+    uid = update.effective_user.id
+    pid = PROFILI_DEFAULT.get(uid)
+    if pid:
+        try:
+            return dc.carica()["profili"][pid]["nome"]
+        except Exception:
+            pass
+    return update.effective_user.first_name or str(uid)
 
 
-async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if not _is_allowed(update):
-        return
-    cid = update.effective_chat.id
-    text = (update.message.text or "").strip()
-    if not text:
-        return
+def _spezza(testo: str) -> list[str]:
+    parti, buf = [], ""
+    for riga in testo.split("\n"):
+        if len(buf) + len(riga) + 1 > MAX_MSG and buf:
+            parti.append(buf)
+            buf = ""
+        buf += riga + "\n"
+    if buf.strip():
+        parti.append(buf)
+    return parti
 
-    log.info("[%d] tu › %s", cid, text[:300])
-    await ctx.bot.send_chat_action(chat_id=cid, action=ChatAction.TYPING)
 
-    notices: list[str] = []
+async def _invia(update: Update, testo: str) -> None:
+    for parte in _spezza(testo):
+        await update.effective_message.reply_text(parte, parse_mode=ParseMode.HTML, reply_markup=TASTIERA,
+                                                  disable_web_page_preview=True)
+    log.info("[%d] bot › %d caratteri", update.effective_user.id, len(testo))
+
+
+def _comando(produci):
+    """Decoratore: whitelist, log, gestione errori in italiano."""
+    async def handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not _is_allowed(update):
+            return
+        uid = update.effective_user.id
+        log.info("[%d] tu › %s", uid, (update.effective_message.text or "")[:200])
+        try:
+            testo = produci(update, list(ctx.args or []))
+        except dc.ErroreDieta as ex:
+            testo = f"❌ {e(ex)}"
+        except Exception:
+            log.exception("Errore nel comando")
+            testo = "❌ Errore interno: controlla i log del container."
+        if testo:
+            await _invia(update, testo)
+    return handler
+
+
+# --- produttori di risposte: (update, argomenti) -> testo HTML
+def _p_menu(offset: Optional[int] = None, pasti: Optional[list[str]] = None):
+    def f(update, args):
+        chiave, d, _ = parse_parole(args, _chiave(update.effective_user.id))
+        if offset is not None:
+            d = dc.oggi() + timedelta(days=offset)
+        return menu(chiave, d, pasti)
+    return f
+
+
+def _p_prossimi(update, args):
+    chiave, _, n = parse_parole(args, _chiave(update.effective_user.id))
+    return menu_prossimi(chiave, max(1, min(n or 3, 7)), ["pranzo", "cena"])
+
+
+def _p_kcal(update, args):
+    chiave, d, _ = parse_parole(args, _chiave(update.effective_user.id))
+    return kcal_giorno(chiave, d)
+
+
+def _p_spesa(offset: Optional[int] = None, giorni: Optional[int] = None, titolo: str = ""):
+    def f(update, args):
+        chiave, _, n = parse_parole(args, _chiave(update.effective_user.id))
+        if offset is not None:
+            return spesa(chiave, date_da_oggi(giorni or 1, offset), titolo)
+        n = max(1, min(n or 3, dc.MAX_GIORNI_SPESA))
+        return spesa(chiave, date_da_oggi(n), f"Spesa prossimi {n} giorni")
+    return f
+
+
+def _p_settimana(fn):
+    def f(update, args):
+        chiave, _, _ = parse_parole(args, _chiave(update.effective_user.id))
+        date_, titolo = fn()
+        return spesa(chiave, date_, titolo)
+    return f
+
+
+def _p_note(update, args):
+    uid = update.effective_user.id
+    testo = " ".join(args).strip()
+    if not testo:
+        _attesa_nota.add(uid)
+        return "📝 Scrivi la nota nel prossimo messaggio (oppure /annulla)."
+    return _salva_nota(update, testo)
+
+
+def _salva_nota(update, testo: str) -> str:
+    n = dc.aggiungi_nota(testo, _autore(update))
+    tot = len(dc.leggi_note())
+    log.info("[%d] 📝 nota salvata (%d totali)", update.effective_user.id, tot)
+    return f"✅ Nota salvata ({e(n['data'])}, {e(n['autore'])}). Note totali: {tot}.\nLa vedi anche nella webapp, scheda 📝 Note."
+
+
+def _p_note_lista(update, args):
+    return testo_note()
+
+
+def _p_annulla(update, args):
+    _attesa_nota.discard(update.effective_user.id)
+    return "Ok, annullato."
+
+
+def _p_profilo(update, args):
+    uid = update.effective_user.id
+    if args:
+        w = dc._norm(args[0])
+        if w not in PROFILO_PAROLE:
+            return "Uso: /profilo luca | cecilia | entrambi"
+        _profilo_chat[uid] = PROFILO_PAROLE[w]
+    k = _chiave(uid)
+    return f"👤 Profilo di default: <b>{e(k)}</b>." + ("" if args else "\nCambia con /profilo luca | cecilia | entrambi")
+
+
+def _p_start(update, args):
+    _attesa_nota.discard(update.effective_user.id)
+    return AIUTO + f"\n\n👤 Profilo attuale: <b>{e(_chiave(update.effective_user.id))}</b>"
+
+
+def instrada_testo(update, testo: str) -> str:
+    """Bottoni della tastiera e frasi semplici ("cena domani", "spesa settimana")."""
+    uid = update.effective_user.id
+    if uid in _attesa_nota:
+        _attesa_nota.discard(uid)
+        return _salva_nota(update, testo)
+    t = dc._norm(testo)
+    parole = re.split(r"[\s_]+", re.sub(r"[^\w\s]", " ", testo.lower()))
+    if "nota" in t and "note" not in t:
+        return _p_note(update, [])
+    if "note" in t:
+        return testo_note()
+    if "spesa" in t or "compr" in t:
+        if "prossima" in t:
+            return _p_settimana(settimana_prossima)(update, parole)
+        if "settimana" in t:
+            return _p_settimana(settimana_corrente)(update, parole)
+        for w, off in (("dopodomani", 2), ("domani", 1), ("oggi", 0)):
+            if w in t and not re.search(r"\d", t) and sum(x in t for x in ("oggi", "domani", "dopodomani")) == 1:
+                return _p_spesa(off, 1, f"Spesa di {w}")(update, parole)
+        return _p_spesa()(update, parole)
+    if "prossimi" in t:
+        return _p_prossimi(update, parole)
+    if "kcal" in t or "calorie" in t:
+        return _p_kcal(update, parole)
+    pasti = [p for p in ("colazione", "pranzo", "cena") if p in t]
+    if pasti:
+        return _p_menu(pasti=pasti)(update, parole)
+    if any(w in t for w in ("oggi", "domani", "dopodomani", "menu", "mangio")):
+        return _p_menu()(update, parole)
+    return "Non ho capito 🤔 Usa i bottoni qui sotto oppure /help."
+
+
+COMANDI = {
+    "start": _p_start, "help": _p_start,
+    "oggi": _p_menu(0), "domani": _p_menu(1), "dopodomani": _p_menu(2),
+    "colazione": _p_menu(pasti=["colazione"]), "pranzo": _p_menu(pasti=["pranzo"]), "cena": _p_menu(pasti=["cena"]),
+    "prossimi": _p_prossimi, "kcal": _p_kcal,
+    "spesa": _p_spesa(),
+    "spesa_oggi": _p_spesa(0, 1, "Spesa di oggi"),
+    "spesa_domani": _p_spesa(1, 1, "Spesa di domani"),
+    "spesa_dopodomani": _p_spesa(2, 1, "Spesa di dopodomani"),
+    "spesa3": _p_spesa(0, 3, "Spesa oggi + domani + dopodomani"),
+    "spesa_settimana": _p_settimana(settimana_corrente),
+    "spesa_prossima": _p_settimana(settimana_prossima),
+    "note": _p_note, "nota": _p_note, "note_lista": _p_note_lista, "annulla": _p_annulla,
+    "profilo": _p_profilo,
+}
+BOTTONI_MAP = {
+    "🍽 Oggi": COMANDI["oggi"], "📅 Domani": COMANDI["domani"], "🍝 Pranzo": COMANDI["pranzo"],
+    "🌙 Cena": COMANDI["cena"], "🔥 Kcal": COMANDI["kcal"], "🛒 Spesa 3 giorni": COMANDI["spesa3"],
+    "🛒 Spesa settimana": COMANDI["spesa_settimana"], "📝 Nota": COMANDI["note"], "📋 Note": COMANDI["note_lista"],
+}
+MENU_COMANDI = [
+    ("oggi", "Menu completo di oggi"), ("domani", "Menu di domani"), ("pranzo", "Pranzo (es. /pranzo domani)"),
+    ("cena", "Cena (es. /cena domani)"), ("prossimi", "Pranzo e cena dei prossimi 3 giorni"),
+    ("kcal", "Calorie per pasto"), ("spesa3", "Spesa oggi+domani+dopodomani"), ("spesa_settimana", "Spesa della settimana"),
+    ("spesa_prossima", "Spesa settimana prossima"), ("spesa", "Spesa prossimi N giorni"),
+    ("note", "Salva una nota"), ("note_lista", "Note salvate"), ("profilo", "Profilo di default"), ("help", "Aiuto"),
+]
+
+
+def _produci_testo(update, args):
+    testo = (update.effective_message.text or "").strip()
+    if testo in BOTTONI_MAP:  # un bottone annulla l'eventuale nota in attesa
+        _attesa_nota.discard(update.effective_user.id)
+        return BOTTONI_MAP[testo](update, [])
+    return instrada_testo(update, testo)
+
+
+async def _post_init(app: Application) -> None:
     try:
-        answer, notices = await _agent_ask(cid, text)
-    except ErroreLLM as e:
-        log.error("[%d] LLM error: %s", cid, e)
-        answer = f"❌ Errore LLM: {e}"
-    except Exception as e:  # noqa: BLE001
-        log.error("[%d] unexpected error: %s", cid, e, exc_info=True)
-        answer = "❌ Errore interno. Riprova o usa /reset."
-
-    if LOG_FULL or len(answer) <= 300:
-        log.info("[%d] ai › %s", cid, answer)
-    else:
-        log.info("[%d] ai › %s… (+%d caratteri, inviati per intero)", cid, answer[:300], len(answer) - 300)
-
-    # Telegram: max 4096 caratteri; splittiamo in chunk
-    for chunk_start in range(0, len(answer), MAX_TG_MSG):
-        await update.message.reply_text(answer[chunk_start : chunk_start + MAX_TG_MSG])
-    for n in notices:
-        await update.message.reply_text(n)
+        await app.bot.set_my_commands(MENU_COMANDI)
+    except Exception as ex:  # non bloccante
+        log.warning("set_my_commands fallito: %s", ex)
 
 
-async def cmd_think(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """/think → stato; /think on|off → attiva/disattiva il ragionamento per questa chat."""
-    if not _is_allowed(update):
-        return
-    cid = update.effective_chat.id
-    arg = (ctx.args[0].lower() if ctx.args else "")
-    if arg in ("on", "si", "sì", "1"):
-        thinking[cid] = True
-    elif arg in ("off", "no", "0"):
-        thinking[cid] = False
-    elif arg:
-        await update.message.reply_text("Uso: /think, /think on, /think off")
-        return
-    stato = "ON 🧠 (più lento, più accurato, usa più contesto)" if _thinking_on(cid) else "OFF ⚡ (veloce)"
-    log.info("[%d] /think %s → %s", cid, arg or "(stato)", "on" if _thinking_on(cid) else "off")
-    await update.message.reply_text(f"Thinking: {stato}")
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
-async def run() -> None:
-    global _mcp_session, _http_client, LLM_CTX
-
-    log.info("=" * 60)
-    log.info("🤖  Dieta Bot — avvio")
-    log.info("📋  LLM: %s  model=%s  temp=%.1f", LLM_URL, LLM_MODEL, LLM_TEMPERATURE)
-    log.info("🔒  User ID autorizzati (solo chat private): %s", sorted(ALLOWED_IDS))
-    log.info("📄  Plans: %s", PLANS_PATH)
-    log.info("🔌  MCP server: %s", MCP_SERVER_PATH)
-    log.info("=" * 60)
-
-    if not MCP_SERVER_PATH.exists():
-        log.error("Server MCP non trovato: %s", MCP_SERVER_PATH)
+def main() -> None:
+    global ALLOWED_IDS
+    token = os.environ.get("TELEGRAM_TOKEN", "").strip()
+    raw_ids = os.environ.get("ALLOWED_CHAT_IDS", "").strip()
+    ALLOWED_IDS = {int(x) for x in re.split(r"[,\s]+", raw_ids) if x.isdigit()}
+    if not token or not ALLOWED_IDS:
+        log.error("❌ TELEGRAM_TOKEN e ALLOWED_CHAT_IDS sono obbligatori (vedi .env.example).")
+        sys.exit(1)
+    for coppia in re.split(r"[,\s]+", os.environ.get("CHAT_PROFILI", "").strip()):
+        if ":" in coppia:
+            uid, pid = coppia.split(":", 1)
+            if uid.strip().isdigit() and dc._norm(pid) in PROFILO_PAROLE:
+                PROFILI_DEFAULT[int(uid)] = PROFILO_PAROLE[dc._norm(pid)]
+    try:
+        dc.carica()
+    except dc.ErroreDieta as ex:
+        log.error("❌ %s", ex)
         sys.exit(1)
 
-    params = StdioServerParameters(
-        command=sys.executable,
-        args=[str(MCP_SERVER_PATH)],
-        env={**os.environ, "DIETA_PLANS_PATH": PLANS_PATH},
-    )
+    log.info("=" * 60)
+    log.info("🤖 Dieta Bot (comandi, senza LLM) — avvio")
+    log.info("🔒 User ID autorizzati (solo chat private): %s", sorted(ALLOWED_IDS))
+    log.info("👤 Profili di default: %s", PROFILI_DEFAULT or "nessuno (entrambi)")
+    log.info("📄 Plans: %s", dc.PLANS_PATH)
+    log.info("=" * 60)
 
-    log.info("🔌 Connessione al server MCP...")
-    async with stdio_client(params) as (mcp_read, mcp_write):
-        async with ClientSession(mcp_read, mcp_write) as session:
-            _mcp_session = session
-            await session.initialize()
-            raw_tools = (await session.list_tools()).tools
-            mcp_tools_global.extend(_to_openai_tools(raw_tools))
-            log.info("🧰 %d tool MCP caricati: %s", len(raw_tools), [t.name for t in raw_tools])
-
-            async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as hc:
-                _http_client = hc
-                LLM_CTX = await fetch_ctx_size()
-                log.info(
-                    "🧠 Contesto LLM: %d token · reset automatico al %d%% · thinking default=%s · max tool=%d car.",
-                    LLM_CTX, round(100 * CTX_RESET_RATIO), "on" if THINKING_DEFAULT else "off", MAX_TOOL_CHARS,
-                )
-
-                app = Application.builder().token(TELEGRAM_TOKEN).build()
-                app.add_handler(CommandHandler("start", cmd_start))
-                app.add_handler(CommandHandler("reset", cmd_reset))
-                app.add_handler(CommandHandler("think", cmd_think))
-                app.add_handler(
-                    MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message)
-                )
-
-                await app.initialize()
-                await app.start()
-                # Sicurezza:
-                #  - drop_pending_updates: scarta i messaggi arrivati mentre il bot era
-                #    spento (evita di eseguire comandi vecchi/inattesi al riavvio);
-                #  - allowed_updates=["message"]: riceve solo messaggi nuovi, niente
-                #    callback, inline query, edit, membership di gruppi ecc.
-                await app.updater.start_polling(
-                    drop_pending_updates=True,
-                    allowed_updates=["message"],
-                )
-                log.info("✅ Bot in ascolto su Telegram. Premi Ctrl+C o invia SIGTERM per fermare.")
-
-                # Aspetta segnale di stop (SIGTERM da docker stop, SIGINT da Ctrl+C)
-                stop_event = asyncio.Event()
-                loop = asyncio.get_running_loop()
-                for sig in (signal.SIGTERM, signal.SIGINT):
-                    try:
-                        loop.add_signal_handler(sig, stop_event.set)
-                    except (ValueError, NotImplementedError):
-                        pass  # Windows non supporta add_signal_handler
-
-                await stop_event.wait()
-
-                log.info("🛑 Segnale di arresto ricevuto. Shutdown in corso...")
-                await app.updater.stop()
-                await app.stop()
-                await app.shutdown()
-                log.info("👋 Bot fermato correttamente.")
+    app = Application.builder().token(token).post_init(_post_init).build()
+    for nome, prod in COMANDI.items():
+        app.add_handler(CommandHandler(nome, _comando(prod)))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, _comando(_produci_testo)))
+    log.info("✅ Bot in ascolto. Ctrl+C / docker stop per fermare.")
+    # drop_pending_updates: ignora i messaggi arrivati a bot spento; solo update di tipo "message"
+    app.run_polling(drop_pending_updates=True, allowed_updates=["message"])
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(run())
-    except KeyboardInterrupt:
-        log.info("🛑 Interrotto dall'utente (KeyboardInterrupt).")
+    main()

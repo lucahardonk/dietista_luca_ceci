@@ -5,10 +5,10 @@ Due container, definiti in `docker-compose.yml`:
 | Servizio | Container | Cosa fa | Porta |
 |---|---|---|---|
 | `webapp` | `dietista-webapp` | Webapp React servita dal dev server di Vite | `5173` → http://IP-SERVER:5173 |
-| `telegram-agent` | `dietista-telegram-agent` | Bot Telegram + server MCP + client LLM (Qwen3.8-27B su `192.168.1.35:8082`) | nessuna (polling) |
+| `telegram-agent` | `dietista-telegram-agent` | Bot Telegram a comandi (nessun LLM): menu, kcal, spesa, note | nessuna (polling) |
 
-Entrambi montano la cartella `./data` della repo: quando l'agente Telegram modifica un pasto
-o aggiunge una nota, `data/plans.json` cambia e la webapp si aggiorna da sola.
+Entrambi montano la cartella `./data` della repo: quando dal bot salvi una nota con `/note`,
+`data/plans.json` cambia e la webapp (scheda 📝 Note) si aggiorna da sola.
 
 ## 1. Provare il branch
 
@@ -28,9 +28,7 @@ nano .env        # inserisci TELEGRAM_TOKEN e ALLOWED_CHAT_IDS
 |---|---|---|---|
 | `TELEGRAM_TOKEN` | sì | — | token del bot esistente (@BotFather) |
 | `ALLOWED_CHAT_IDS` | sì | — | user ID numerici dei 2 telefoni, separati da virgola |
-| `LLM_URL` | no | `http://192.168.1.35:8082/v1` | llama-server (avviato con `--jinja` per i tool) |
-| `LLM_MODEL` | no | `qwen` | llama-server di solito lo ignora |
-| `LLM_TEMPERATURE` | no | `0.3` | |
+| `CHAT_PROFILI` | no | — | profilo di default per utente, es. `123456789:luca,987654321:cecilia` (chi manca vede entrambi) |
 
 ### Come ottenere gli user ID numerici
 
@@ -53,15 +51,14 @@ docker compose logs -f webapp
 Esempio di log del bot:
 
 ```
-2026-11-07 10:00:00 | INFO  | 🤖  Dieta Bot — avvio
-2026-11-07 10:00:00 | INFO  | 📋  LLM: http://192.168.1.35:8082/v1  model=qwen  temp=0.3
-2026-11-07 10:00:00 | INFO  | 🔒  User ID autorizzati (solo chat private): [123456789, 987654321]
-2026-11-07 10:00:01 | INFO  | 🧰 10 tool MCP caricati: [...]
-2026-11-07 10:00:01 | INFO  | ✅ Bot in ascolto su Telegram.
-2026-11-07 10:01:12 | INFO  | [123456789] tu › cosa mangio oggi?
-2026-11-07 10:01:15 | INFO  | [123456789] 🔧 cosa_mangio_oggi({"profilo": "luca"})
-2026-11-07 10:01:20 | INFO  | [123456789] ai › Oggi a colazione ...
-2026-11-07 10:05:00 | WARNING | 🚫 Accesso negato: user_id=555 chat_id=555 username=sconosciuto
+2026-11-07 10:00:00 [INFO] 🤖 Dieta Bot (comandi, senza LLM) — avvio
+2026-11-07 10:00:00 [INFO] 🔒 User ID autorizzati (solo chat private): [123456789, 987654321]
+2026-11-07 10:00:00 [INFO] 👤 Profili di default: {123456789: 'luca', 987654321: 'cecilia'}
+2026-11-07 10:00:00 [INFO] ✅ Bot in ascolto. Ctrl+C / docker stop per fermare.
+2026-11-07 10:01:12 [INFO] [123456789] tu › /cena domani
+2026-11-07 10:01:12 [INFO] [123456789] bot › 245 caratteri
+2026-11-07 10:02:30 [INFO] [123456789] 📝 nota salvata (3 totali)
+2026-11-07 10:05:00 [WARNING] 🚫 Accesso negato: user_id=555 username=sconosciuto
 ```
 
 Altri comandi utili:
@@ -76,8 +73,7 @@ I log sono ruotati automaticamente (json-file, 3 file da 10 MB per container).
 Con `restart: unless-stopped` i container ripartono da soli al riavvio del server
 (serve il servizio Docker abilitato: `sudo systemctl enable --now docker`).
 
-Comandi del bot su Telegram: `/start` (presentazione), `/reset` (azzera la conversazione),
-poi domande libere ("cosa mangio oggi?", "lista della spesa per 3 giorni", ...).
+Comandi del bot: vedi [telegram_agent/README.md](telegram_agent/README.md) (oppure `/help` su Telegram).
 
 ## 4. Checklist di sicurezza Telegram
 
@@ -92,28 +88,13 @@ poi domande libere ("cosa mangio oggi?", "lista della spesa per 3 giorni", ...).
 - [ ] Facoltativo su @BotFather: `/setprivacy` → **Enable**.
 - [ ] **Se il token viene esposto** (commit, screenshot, chat): @BotFather → `/revoke` → scegli il bot, metti il nuovo token in `.env` e `docker compose restart telegram-agent`.
 
-Nota: chi è in whitelist può far modificare `data/plans.json` all'AI (cambio pasti, note).
-Conviene tenere un backup o usare git sulla cartella `data/`.
+Nota: chi è in whitelist può aggiungere note a `data/plans.json` (sezione `note`).
+Il bottone "Carica" della webapp sovrascrive tutto il file: prima scarica il file aggiornato,
+altrimenti perdi le note salvate nel frattempo.
 
-## 5. Rete: raggiungere l'LLM in LAN
+## 5. Rete e firewall
 
-Con la rete bridge di default i container raggiungono la LAN (es. `192.168.1.35:8082`)
-attraverso il NAT dell'host. Verifica:
-
-```bash
-curl http://192.168.1.35:8082/v1/models                                   # dall'host
-docker compose exec telegram-agent python -c "import httpx;print(httpx.get('http://192.168.1.35:8082/v1/models').text[:200])"
-```
-
-Se dall'host funziona ma dal container no (firewall, rete particolare), usa la rete dell'host
-aggiungendo nel servizio `telegram-agent` di `docker-compose.yml`:
-
-```yaml
-    network_mode: host
-```
-
-Per il bot non cambia nulla (non espone porte). Se lo applichi anche alla webapp, rimuovi la sezione
-`ports:` e la webapp sarà comunque su `:5173` dell'host.
+Il bot usa il polling verso `api.telegram.org`: serve solo l'accesso a Internet in uscita.
 
 Firewall di Fedora: per accedere alla webapp da altri dispositivi apri la porta:
 
@@ -127,7 +108,7 @@ Fedora ha SELinux attivo: senza etichetta corretta il container non può leggere
 (errori `Permission denied`). Per questo i volumi sono dichiarati con il suffisso **`:Z`**, che
 rietichetta la cartella per l'uso da parte dei container. Su sistemi senza SELinux è ignorato.
 
-Viene montata l'**intera cartella** `./data` e non il solo `plans.json`: sia il server MCP sia il
+Viene montata l'**intera cartella** `./data` e non il solo `plans.json`: sia il bot (note) sia il
 bottone "Carica" scrivono in modo atomico (file temporaneo + rename), operazione che con il bind
 mount di un singolo file fallirebbe o non verrebbe vista dagli altri container.
 
@@ -135,7 +116,7 @@ mount di un singolo file fallirebbe o non verrebbe vista dagli altri container.
 
 - il bottone **Carica** usa l'endpoint `POST /api/upload-plans`, che esiste solo nel dev server
   (plugin in `webapp/vite.config.js`);
-- le modifiche fatte dall'agente Telegram a `data/plans.json` compaiono subito (hot reload), senza
+- le note salvate dal bot Telegram in `data/plans.json` compaiono subito (hot reload), senza
   ricostruire l'immagine.
 
 Una build statica con nginx perderebbe entrambe le cose, quindi non è inclusa. Se il watcher non

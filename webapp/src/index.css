@@ -217,3 +217,10 @@ footer { margin-top: 24px; text-align: center; }
   .meal-grid { grid-template-columns: repeat(3, 1fr); }
   .meal-grid > :first-child { grid-column: auto; }
 }
+
+/* Note per migliorare il piano (da Telegram /note) */
+.note-card.user-notes { border-left: 5px solid #f59e0b; }
+.note-card.user-notes ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.note-card.user-notes li { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-top: 1px solid rgba(0, 0, 0, 0.08); }
+.note-card.user-notes li:first-child { border-top: 0; }
+.note-card.user-notes li > span:last-child { white-space: pre-wrap; }

@@ -1,6 +1,10 @@
 {
   "_istruzioni": "Questo è il file sorgente. Modifica qui per aggiornare piani, poi riavvia la webapp.",
   "version": "1.0",
+  "note": {
+    "_commento": "Note raccolte (es. da Telegram con /note) per migliorare il piano; l'ultima aggiunta è in fondo. Chi aggiorna il piano: se vuoi, implementa quello che c'è scritto, poi ripulisci 'elenco' (lascialo vuoto: []) tenendo questo commento.",
+    "elenco": []
+  },
   "profili": {
     "luca": {
       "nome": "Luca",

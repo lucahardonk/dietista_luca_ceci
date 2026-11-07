@@ -1,5 +1,3 @@
 python-telegram-bot>=20.7
-mcp>=1.0.0
-httpx
 # fuso orario Europe/Rome anche nell'immagine slim (zoneinfo)
 tzdata

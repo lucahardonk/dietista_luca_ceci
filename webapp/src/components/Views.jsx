@@ -11,6 +11,7 @@ import {
   formatQty,
   getDay,
   getWeek,
+  planNotes,
   plans,
 } from '../lib/data'
 
@@ -164,6 +165,24 @@ export function Notes({ profileId, monthIdx }) {
 
   return (
     <section className="notes">
+      <div className="note-card user-notes">
+        <h3>📝 Note per migliorare il piano ({planNotes.length})</h3>
+        {planNotes.length === 0 ? (
+          <p className="muted">Nessuna nota. Aggiungile da Telegram con <code>/note testo</code>.</p>
+        ) : (
+          <ul>
+            {planNotes.map((n, i) => (
+              <li key={i}>
+                <span className="muted small">
+                  {n.data} · {n.autore}
+                </span>
+                <span>{n.testo}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
       <div className="note-card accent">
         <h2>{plan.title}</h2>
         {plan.summary.map((p, i) => (
