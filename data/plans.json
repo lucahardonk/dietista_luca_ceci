@@ -3,7 +3,54 @@
   "version": "1.0",
   "note": {
     "_commento": "Note raccolte (es. da Telegram con /note) per migliorare il piano; l'ultima aggiunta è in fondo. Chi aggiorna il piano: se vuoi, implementa quello che c'è scritto, poi ripulisci 'elenco' (lascialo vuoto: []) tenendo questo commento.",
-    "elenco": []
+    "elenco": [],
+    "ricette": [
+      {
+        "titolo": "Petto di pollo al forno con patate",
+        "ingredienti": [
+          {
+            "nome": "Petto di pollo",
+            "quantita_g": 150,
+            "kcal": 165
+          },
+          {
+            "nome": "Patate",
+            "quantita_g": 200,
+            "kcal": 154
+          },
+          {
+            "nome": "Olio extravergine d'oliva",
+            "quantita_g": 10,
+            "kcal": 90
+          }
+        ]
+      },
+      {
+        "titolo": "Pasta zucchine e ricotta",
+        "ingredienti": [
+          {
+            "nome": "Pasta secca",
+            "quantita_g": 80,
+            "kcal": 285
+          },
+          {
+            "nome": "Zucchine",
+            "quantita_g": 150,
+            "kcal": 26
+          },
+          {
+            "nome": "Ricotta vaccina",
+            "quantita_g": 50,
+            "kcal": 73
+          },
+          {
+            "nome": "Olio extravergine d'oliva",
+            "quantita_g": 10,
+            "kcal": 90
+          }
+        ]
+      }
+    ]
   },
   "profili": {
     "luca": {

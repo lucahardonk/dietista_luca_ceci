@@ -10,7 +10,6 @@ Variabili d'ambiente:
   CHAT_PROFILI        opzionale, profilo di default per utente: 111111111:luca,222222222:cecilia
                       (chi non è elencato vede entrambi i profili)
   DIETA_PLANS_PATH    percorso di plans.json (default ../data/plans.json)
-  DIETA_RICETTE_PATH  percorso di ricette.json (default: accanto a plans.json)
 """
 from __future__ import annotations
 
@@ -209,18 +208,18 @@ def testo_note(ultime: int = 15) -> str:
 
 
 def testo_ricette() -> str:
-    ricette = dc.carica_ricette()
+    ricette = dc.leggi_ricette()
     if not ricette:
-        return "📖 Nessuna ricetta presente. Aggiungile in <code>data/ricette.json</code>."
+        return "📖 Nessuna ricetta presente. Aggiungile in <code>data/plans.json</code>, sezione note → ricette."
     righe = [f"🍳 <b>Ricette disponibili</b> ({len(ricette)})"]
-    righe += [f"<b>{e(r.get('id', '?'))}.</b> {e(r.get('titolo', 'Senza titolo'))} — {dc.fmt_kcal(dc.kcal_ricetta(r))} kcal"
-              for r in ricette]
+    righe += [f"<b>{i}.</b> {e(r.get('titolo', 'Senza titolo'))} — {dc.fmt_kcal(dc.kcal_ricetta(r))} kcal"
+              for i, r in enumerate(ricette, 1)]
     righe.append("\nDettagli: <code>/ricetta 1</code> oppure <code>/ricetta pollo</code>")
     return "\n".join(righe)
 
 
 def testo_ricetta(query: str) -> str:
-    ricette = dc.carica_ricette()
+    ricette = dc.leggi_ricette()
     if not ricette:
         return testo_ricette()
     r = dc.trova_ricetta(query, ricette)
@@ -279,7 +278,7 @@ BOTTONI = [["🍽 Oggi", "📅 Domani", "📆 Dopodomani"],
 TASTIERA = ReplyKeyboardMarkup([[KeyboardButton(t) for t in r] for r in BOTTONI], resize_keyboard=True, is_persistent=True)
 
 AIUTO = """🥗 <b>Dieta Luca &amp; Cecilia — cosa so fare</b>
-Leggo i piani della webapp (stesso file <code>plans.json</code>), le ricette (<code>ricette.json</code>) e salvo le note.
+Leggo i piani della webapp (stesso file <code>plans.json</code>), le ricette (sezione note → ricette) e salvo le note.
 
 <b>👇 Bottoni rapidi</b> (sempre sotto la chat)
 🍽 Oggi · 📅 Domani · 📆 Dopodomani
@@ -615,7 +614,7 @@ def instrada_testo(update, testo: str) -> str:
     if a == "ricette":
         return testo_ricette()
     if a == "ricetta_dettaglio":
-        ricette = dc.carica_ricette()
+        ricette = dc.leggi_ricette()
         if dc.trova_ricetta(c["ricetta"], ricette) is None:
             return f"🤔 Non trovo la ricetta «{e(c['ricetta'])}».\n\n" + testo_ricette()
         return testo_ricetta(c["ricetta"])
@@ -733,7 +732,6 @@ def main() -> None:
     log.info("🔒 User ID autorizzati (solo chat private): %s", sorted(ALLOWED_IDS))
     log.info("👤 Profili di default: %s", PROFILI_DEFAULT or "nessuno (entrambi)")
     log.info("📄 Plans: %s", dc.PLANS_PATH)
-    log.info("🍳 Ricette: %s", dc.RICETTE_PATH)
     log.info("=" * 60)
 
     app = Application.builder().token(token).post_init(_post_init).build()
