@@ -3,6 +3,7 @@
 
 Usata dal bot Telegram (e, opzionalmente, dal vecchio server MCP). Unica fonte di verità:
 ../data/plans.json (sovrascrivibile con DIETA_PLANS_PATH), riletto a ogni chiamata.
+Le ricette stanno in plans.json → note.ricette (sola lettura).
 """
 from __future__ import annotations
 
@@ -502,3 +503,67 @@ def aggiungi_nota(testo: str, autore: str = "") -> dict:
     sezione_note(dati)["elenco"].append(nota)
     salva(dati)
     return nota
+
+
+# --------------------------------------------------------------------------- ricette (plans.json → note.ricette)
+NESSUNA_RICETTA = "📖 Nessuna ricetta presente. Aggiungile in data/plans.json, sezione note → ricette."
+
+
+def sezione_ricette(dati: dict) -> list:
+    """Restituisce (creandola se manca) la lista note.ricette di plans.json."""
+    sez = sezione_note(dati)
+    if not isinstance(sez.get("ricette"), list):
+        sez["ricette"] = []
+    return sez["ricette"]
+
+
+def leggi_ricette() -> list[dict]:
+    """Ricette da plans.json (rilette a ogni chiamata); lista vuota se mancano."""
+    return [r for r in sezione_ricette(carica()) if isinstance(r, dict)]
+
+
+def kcal_ricetta(r: dict) -> float:
+    """Somma delle kcal degli ingredienti."""
+    return sum(float(i.get("kcal") or 0) for i in r.get("ingredienti", []) if isinstance(i, dict))
+
+
+def trova_ricetta(query: str, ricette: Optional[list[dict]] = None) -> Optional[dict]:
+    """Per numero (posizione nell'elenco, da 1) o per parte del titolo (senza accenti/maiuscole)."""
+    ricette = leggi_ricette() if ricette is None else ricette
+    q = str(query).strip()
+    if not q:
+        return None
+    if q.isdigit():
+        n = int(q)
+        return ricette[n - 1] if 1 <= n <= len(ricette) else None
+    qn = _norm(q)
+    return next((x for x in ricette if qn and qn in _norm(x.get("titolo", ""))), None)
+
+
+def _lista_ricette() -> str:
+    ricette = leggi_ricette()
+    if not ricette:
+        return NESSUNA_RICETTA
+    righe = ["### 🍳 Ricette disponibili"]
+    righe += [f"**{i}.** {r.get('titolo', 'Senza titolo')} — {fmt_kcal(kcal_ricetta(r))} kcal"
+              for i, r in enumerate(ricette, 1)]
+    righe.append("\nUsa /ricetta <numero> per i dettagli.")
+    return "\n".join(righe)
+
+
+def _dettaglio_ricetta(query: str) -> str:
+    ricette = leggi_ricette()
+    if not ricette:
+        return NESSUNA_RICETTA
+    r = trova_ricetta(query, ricette)
+    if r is None:
+        raise ErroreDieta(f"Ricetta '{query.strip()}' non trovata. Usa /ricette per l'elenco.")
+    righe = [f"### 🍳 {r.get('titolo', 'Senza titolo')}"]
+    if r.get("descrizione"):
+        righe.append(r["descrizione"])
+    righe += ["", "**Ingredienti:**"]
+    for ing in r.get("ingredienti", []):
+        righe.append(f"- {ing.get('nome', '?')}: {fmt_num(float(ing.get('quantita_g') or 0))} g — "
+                     f"{fmt_kcal(float(ing.get('kcal') or 0))} kcal")
+    righe.append(f"\n**Totale: {fmt_kcal(kcal_ricetta(r))} kcal**")
+    return "\n".join(righe)

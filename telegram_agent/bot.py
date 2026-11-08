@@ -207,6 +207,35 @@ def testo_note(ultime: int = 15) -> str:
     return "\n".join(righe)
 
 
+def testo_ricette() -> str:
+    ricette = dc.leggi_ricette()
+    if not ricette:
+        return "📖 Nessuna ricetta presente. Aggiungile in <code>data/plans.json</code>, sezione note → ricette."
+    righe = [f"🍳 <b>Ricette disponibili</b> ({len(ricette)})"]
+    righe += [f"<b>{i}.</b> {e(r.get('titolo', 'Senza titolo'))} — {dc.fmt_kcal(dc.kcal_ricetta(r))} kcal"
+              for i, r in enumerate(ricette, 1)]
+    righe.append("\nDettagli: <code>/ricetta 1</code> oppure <code>/ricetta pollo</code>")
+    return "\n".join(righe)
+
+
+def testo_ricetta(query: str) -> str:
+    ricette = dc.leggi_ricette()
+    if not ricette:
+        return testo_ricette()
+    r = dc.trova_ricetta(query, ricette)
+    if r is None:
+        raise dc.ErroreDieta(f"Ricetta '{query.strip()}' non trovata. Usa /ricette per l'elenco.")
+    righe = [f"🍳 <b>{e(r.get('titolo', 'Senza titolo'))}</b>"]
+    if r.get("descrizione"):
+        righe.append(f"<i>{e(r['descrizione'])}</i>")
+    righe.append("\n<b>Ingredienti:</b>")
+    for ing in r.get("ingredienti", []):
+        righe.append(f"  • {e(ing.get('nome', '?'))}: <b>{dc.fmt_num(float(ing.get('quantita_g') or 0))} g</b>"
+                     f" · {dc.fmt_kcal(float(ing.get('kcal') or 0))} kcal")
+    righe.append(f"🔥 <b>Totale: {dc.fmt_kcal(dc.kcal_ricetta(r))} kcal</b>")
+    return "\n".join(righe)
+
+
 # =========================================================================== parsing argomenti
 GIORNO_PAROLE = {"oggi": 0, "domani": 1, "dopodomani": 2}
 PROFILO_PAROLE = {"luca": "luca", "cecilia": "cecilia", "ceci": "cecilia",
@@ -245,18 +274,18 @@ BOTTONI = [["🍽 Oggi", "📅 Domani", "📆 Dopodomani"],
            ["☕ Colazione", "🍝 Pranzo", "🌙 Cena"],
            ["🔥 Kcal", "🗓 Prossimi 3 giorni"],
            ["🛒 Spesa domani", "🛒 Spesa 3 giorni", "🛒 Spesa settimana"],
-           ["📝 Nota", "📋 Note", "❓ Aiuto"]]
+           ["🍳 Ricette", "📝 Nota", "📋 Note", "❓ Aiuto"]]
 TASTIERA = ReplyKeyboardMarkup([[KeyboardButton(t) for t in r] for r in BOTTONI], resize_keyboard=True, is_persistent=True)
 
 AIUTO = """🥗 <b>Dieta Luca &amp; Cecilia — cosa so fare</b>
-Leggo i piani della webapp (stesso file <code>plans.json</code>) e salvo le note.
+Leggo i piani della webapp (stesso file <code>plans.json</code>), le ricette (sezione note → ricette) e salvo le note.
 
 <b>👇 Bottoni rapidi</b> (sempre sotto la chat)
 🍽 Oggi · 📅 Domani · 📆 Dopodomani
 ☕ Colazione · 🍝 Pranzo · 🌙 Cena
 🔥 Kcal · 🗓 Prossimi 3 giorni
 🛒 Spesa domani · 🛒 Spesa 3 giorni · 🛒 Spesa settimana
-📝 Nota · 📋 Note · ❓ Aiuto
+🍳 Ricette · 📝 Nota · 📋 Note · ❓ Aiuto
 
 <b>💬 Scrivimi normalmente</b>, per esempio:
 • <i>cosa mangio oggi?</i> · <i>cosa mangio stasera?</i>
@@ -265,6 +294,7 @@ Leggo i piani della webapp (stesso file <code>plans.json</code>) e salvo le note
 • <i>quante calorie a cena</i> · <i>kcal domani luca</i>
 • <i>cosa devo comprare dopodomani</i> · <i>spesa 5 giorni</i>
 • <i>spesa per la settimana</i> · <i>spesa settimana prossima</i>
+• <i>mostrami le ricette</i> · <i>ingredienti della ricetta 2</i> · <i>ricetta pollo</i>
 • <i>nota: meno pane a colazione</i> · <i>le note</i>
 
 <b>⌨️ Comandi</b>
@@ -274,6 +304,7 @@ Leggo i piani della webapp (stesso file <code>plans.json</code>) e salvo le note
 /kcal — calorie per pasto e totale (<code>/kcal domani</code>)
 /spesa_oggi · /spesa_domani · /spesa_dopodomani · /spesa3
 /spesa N — prossimi N giorni · /spesa_settimana · /spesa_prossima
+/ricette — elenco ricette · /ricetta 1 (o <code>/ricetta pollo</code>) — ingredienti, grammi e kcal
 /note testo — salva una nota (finisce nella webapp, scheda 📝 Note)
 /note_lista — note salvate · /annulla — annulla una nota in corso
 /profilo luca | cecilia | entrambi — chi mostrare di default
@@ -424,6 +455,15 @@ def _p_profilo(update, args):
     return f"👤 Profilo di default: <b>{e(k)}</b>." + ("" if args else "\nCambia con /profilo luca | cecilia | entrambi")
 
 
+def _p_ricette(update, args):
+    return testo_ricette()
+
+
+def _p_ricetta(update, args):
+    q = " ".join(args).strip()
+    return testo_ricetta(q) if q else testo_ricette()
+
+
 def _p_start(update, args):
     _attesa_nota.discard(update.effective_user.id)
     return AIUTO + f"\n\n👤 Profilo attuale: <b>{e(_chiave(update.effective_user.id))}</b>"
@@ -442,6 +482,13 @@ PAROLE_MENU = ("mangi", "menu", "menù", "pasti", "pasto", "cucin", "piatto", "c
 PAROLE_CIAO = ("ciao", "salve", "buongiorno", "buonasera", "hey", "ehi", "hello", "hi")
 PAROLE_AIUTO = ("help", "aiuto", "comandi", "start", "istruzioni")
 FRASI_AIUTO = ("cosa sai fare", "cosa puoi fare", "come funzion", "chi sei", "che fai")
+PAROLE_RICETTE = ("ricetta", "ricette", "ingredienti", "ingrediente")
+# parole da scartare per cercare il titolo della ricetta nella frase libera
+_VUOTE_RICETTA = set(PAROLE_RICETTE) | {
+    "mostra", "mostrami", "fammi", "vedere", "dammi", "dimmi", "voglio", "vorrei", "quali", "quale", "sono", "che",
+    "cosa", "come", "si", "fa", "le", "la", "il", "lo", "gli", "i", "l", "un", "una", "uno", "di", "del", "della",
+    "dello", "dei", "delle", "degli", "per", "con", "e", "a", "al", "alla", "da", "mi", "me", "tutte", "elenco",
+    "lista", "numero", "n", "ci", "vuole", "servono", "serve", "preparare", "fare", "disponibili", "hai", "abbiamo"}
 PAROLE_GRAZIE = ("grazie", "thanks", "perfetto", "ottimo", "top", "ok", "okay", "bene", "fatto")
 # "fra 3 giorni" / "tra 2 gg"
 _RE_FRA = re.compile(r"\b(?:fra|tra)\s+(\d{1,2})\s*(?:giorni|giorno|gg)\b")
@@ -456,13 +503,15 @@ def _tokens(testo: str) -> list[str]:
 def capisci(testo: str, oggi_: Optional[date] = None) -> dict:
     """Testo libero -> intento. Pura e testabile.
 
-    Ritorna {"azione": menu|kcal|spesa|spesa_sett|spesa_prossima|prossimi|note_lista|nota|aiuto|?,
-             "giorno": date|None, "pasti": list|None, "profilo": str|None, "n": int|None}
+    Ritorna {"azione": menu|kcal|spesa|spesa_sett|spesa_prossima|prossimi|note_lista|nota|ricette|
+                       ricetta_dettaglio|aiuto|?,
+             "giorno": date|None, "pasti": list|None, "profilo": str|None, "n": int|None,
+             "ricetta": str|None}   # ricetta = numero o parte del titolo
     """
     t = oggi_ or dc.oggi()
     low = dc._norm(testo).replace("_", " ")
     tok = _tokens(testo)
-    ris: dict = {"azione": "?", "giorno": None, "pasti": None, "profilo": None, "n": None}
+    ris: dict = {"azione": "?", "giorno": None, "pasti": None, "profilo": None, "n": None, "ricetta": None}
 
     # profilo
     for w in tok:
@@ -512,6 +561,12 @@ def capisci(testo: str, oggi_: Optional[date] = None) -> dict:
         ris["azione"] = "nota"
     elif ha("note", "appunti"):
         ris["azione"] = "note_lista"
+    elif ha("ricett") or (ha("ingredient") and not ris["pasti"] and ris["giorno"] is None):
+        # "ingredienti del pranzo di domani" resta una richiesta di menu
+        num = next((w for w in tok if w.isdigit()), None)
+        resto = " ".join(w for w in tok if w not in _VUOTE_RICETTA and not w.isdigit())
+        ris["ricetta"] = num or resto or None
+        ris["azione"] = "ricetta_dettaglio" if ris["ricetta"] else "ricette"
     elif ha(*PAROLE_SPESA):
         if ha("prossima settimana", "settimana prossima", "settimana dopo"):
             ris["azione"] = "spesa_prossima"
@@ -556,6 +611,13 @@ def instrada_testo(update, testo: str) -> str:
         return _salva_nota(update, resto) if resto else _p_note(update, [])
     if a == "note_lista":
         return testo_note()
+    if a == "ricette":
+        return testo_ricette()
+    if a == "ricetta_dettaglio":
+        ricette = dc.leggi_ricette()
+        if dc.trova_ricetta(c["ricetta"], ricette) is None:
+            return f"🤔 Non trovo la ricetta «{e(c['ricetta'])}».\n\n" + testo_ricette()
+        return testo_ricetta(c["ricetta"])
     if a == "spesa_prossima":
         dd, tit = settimana_prossima()
         return spesa(chiave, dd, tit)
@@ -601,6 +663,7 @@ COMANDI = {
     "spesa_prossima": _p_settimana(settimana_prossima),
     "note": _p_note, "nota": _p_note, "note_lista": _p_note_lista, "annulla": _p_annulla,
     "profilo": _p_profilo,
+    "ricette": _p_ricette, "ricette_lista": _p_ricette, "ricetta": _p_ricetta,
 }
 BOTTONI_MAP = {
     "🍽 Oggi": COMANDI["oggi"], "📅 Domani": COMANDI["domani"], "🍝 Pranzo": COMANDI["pranzo"],
@@ -608,13 +671,14 @@ BOTTONI_MAP = {
     "🛒 Spesa settimana": COMANDI["spesa_settimana"], "📝 Nota": COMANDI["note"], "📋 Note": COMANDI["note_lista"],
     "📆 Dopodomani": COMANDI["dopodomani"], "☕ Colazione": COMANDI["colazione"],
     "🗓 Prossimi 3 giorni": COMANDI["prossimi"], "🛒 Spesa domani": COMANDI["spesa_domani"],
-    "❓ Aiuto": COMANDI["help"],
+    "❓ Aiuto": COMANDI["help"], "🍳 Ricette": COMANDI["ricette"],
 }
 MENU_COMANDI = [
     ("oggi", "Menu completo di oggi"), ("domani", "Menu di domani"), ("pranzo", "Pranzo (es. /pranzo domani)"),
     ("cena", "Cena (es. /cena domani)"), ("prossimi", "Pranzo e cena dei prossimi 3 giorni"),
     ("kcal", "Calorie per pasto"), ("spesa3", "Spesa oggi+domani+dopodomani"), ("spesa_settimana", "Spesa della settimana"),
     ("spesa_prossima", "Spesa settimana prossima"), ("spesa", "Spesa prossimi N giorni"),
+    ("ricette", "Elenco ricette"), ("ricetta", "Dettagli di una ricetta (es. /ricetta 1)"),
     ("note", "Salva una nota"), ("note_lista", "Note salvate"), ("profilo", "Profilo di default"), ("help", "Aiuto"),
 ]
 

@@ -2,12 +2,14 @@ import { useRef, useState } from 'react'
 import { useLocalStorage } from './lib/hooks'
 import { DAY_SHORT, MONTHS, PROFILES, suggestedWeek, todayIndex } from './lib/data'
 import { DayMenu, Notes, ShoppingList, SideBySide } from './components/Views'
+import Recipes from './components/Recipes'
 import plansRaw from '@data/plans.json'
 
 const TABS = [
   { id: 'menu', label: 'Menu', icon: '🍽️' },
   { id: 'insieme', label: 'Insieme', icon: '👫' },
   { id: 'spesa', label: 'Spesa', icon: '🛒' },
+  { id: 'ricette', label: 'Ricette', icon: '🍳' },
   { id: 'note', label: 'Note', icon: '📝' },
 ]
 
@@ -105,6 +107,7 @@ export default function App() {
         ))}
       </nav>
 
+      {tab !== 'ricette' && (
       <div className="controls">
         {showProfile && (
           <div className="segmented profile" role="group" aria-label="Profilo">
@@ -165,6 +168,7 @@ export default function App() {
           Alternare le settimane A–B–A–B nel mese. Settimana suggerita oggi: <strong>{suggestedWeek(now)}</strong>.
         </p>
       </div>
+      )}
 
       <main>
         {tab === 'menu' && <DayMenu profileId={profileId} monthIdx={monthIdx} weekId={weekId} dayIdx={dayIdx} />}
@@ -172,6 +176,7 @@ export default function App() {
         {tab === 'spesa' && (
           <ShoppingList monthIdx={monthIdx} weekId={weekId} checked={checked} setChecked={setChecked} />
         )}
+        {tab === 'ricette' && <Recipes />}
         {tab === 'note' && <Notes profileId={profileId} monthIdx={monthIdx} />}
       </main>
 

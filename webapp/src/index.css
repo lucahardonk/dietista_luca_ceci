@@ -54,7 +54,7 @@ h1, h2, h3, h4 { margin: 0; line-height: 1.2; }
 /* Tabs: barra fissa in basso su mobile, in alto su desktop */
 .tabs {
   position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   background: var(--card); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -224,3 +224,13 @@ footer { margin-top: 24px; text-align: center; }
 .note-card.user-notes li { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-top: 1px solid rgba(0, 0, 0, 0.08); }
 .note-card.user-notes li:first-child { border-top: 0; }
 .note-card.user-notes li > span:last-child { white-space: pre-wrap; }
+
+/* Ricette */
+.recipe-search {
+  width: 100%; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--card);
+  padding: 0 12px; margin-bottom: 12px; font: inherit;
+}
+.recipe-desc { margin: 0 0 8px; }
+@media (min-width: 720px) {
+  .recipe-grid > :first-child { grid-column: auto; }
+}
