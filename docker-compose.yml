@@ -50,6 +50,5 @@ services:
       TZ: Europe/Rome
       DIETA_TZ: Europe/Rome
       DIETA_PLANS_PATH: /app/data/plans.json
-      DIETA_RICETTE_PATH: /app/data/ricette.json
     # Il bot usa il polling: nessuna porta esposta / in ingresso.
     logging: *default-logging

@@ -32,8 +32,7 @@ Piani alimentari stagionali di **Luca (~2000 kcal)** e **Cecilia (~1600 kcal)**,
 
 | Percorso | Contenuto |
 |---|---|
-| `data/plans.json` | **Unica fonte di verità**: profili, menu per mese/settimana/giorno, spesa, stagionalità, note |
-| `data/ricette.json` | Ricette mostrate nella scheda **Ricette** della webapp |
+| `data/plans.json` | **Unica fonte di verità**: profili, menu per mese/settimana/giorno, spesa, stagionalità, note, ricette |
 | `webapp/` | Webapp React (Vite): menu, vista "insieme", spesa, note — [webapp/README.md](webapp/README.md) |
 | `telegram_agent/` | **Bot Telegram principale**, senza LLM né MCP — [telegram_agent/README.md](telegram_agent/README.md) |
 | `telegram_agent/dieta_core.py` | Logica dei piani (lettura, calcolo giorno/settimana, kcal, spesa, note), solo libreria standard |
@@ -150,7 +149,7 @@ TELEGRAM_TOKEN=... ALLOWED_CHAT_IDS=111,222 \
 
 React + Vite, porta `5173`. Schede: **Menu** (profilo, mese, settimana A/B, giorno, 5 pasti con grammi e
 kcal), **Insieme** (i due profili affiancati con le quantità totali da cucinare), **Spesa** (lista con
-caselle salvate nel browser), **Ricette** (da `data/ricette.json`, con ricerca), **Note** (note dal bot, stagionalità, esclusioni, avvertenze).
+caselle salvate nel browser), **Ricette** (da `data/plans.json` → `note.ricette`, con ricerca), **Note** (note dal bot, stagionalità, esclusioni, avvertenze).
 
 - **⬇ Scarica**: backup del piano attuale (`plans_backup_AAAA-MM-GG.json`).
 - **⬆ Carica**: sovrascrive `data/plans.json` con un file JSON valido (scrittura atomica).
@@ -167,6 +166,7 @@ version
 note
   _commento        istruzioni per chi aggiorna il piano (non cancellarlo)
   elenco           [{data, autore, testo}]   l'ultima nota è in fondo
+  ricette          [{titolo, ingredienti: [{nome, quantita_g, kcal}]}]
 profili.<luca|cecilia>
   nome, kcal_target, note, esclusioni
   info             titolo, sintesi, sezioni, valori_energetici_kcal_100g
@@ -182,18 +182,20 @@ profili.<luca|cecilia>
 - Se cambi un pasto a mano aggiorna anche `totale_kcal`.
 - Dopo una modifica manuale conviene fare commit: `git add data/plans.json && git commit -m "piano: ..."`.
 
-## Ricette: `data/ricette.json`
+## Ricette: `data/plans.json` → `note.ricette`
 
 ```
-ricette: [
-  { id, titolo, descrizione,
+note.ricette: [
+  { titolo,
     ingredienti: [{nome, quantita_g, kcal}],
-    kcal_totali }          facoltativo: se manca è la somma degli ingredienti
+    descrizione }          facoltativa
 ]
 ```
 
+- Le kcal totali sono la somma degli ingredienti; il numero di una ricetta è la sua posizione
+  nell'elenco (1, 2, …), uguale nella webapp e nel bot (`/ricetta 1`).
 - Le due ricette presenti sono segnaposto: sostituiscile con le tue.
-- Le modifiche compaiono nella webapp senza ricostruire l'immagine (cartella `data` montata).
+- Le modifiche compaiono nella webapp e nel bot senza ricostruire le immagini (cartella `data` montata).
 
 ## Note dal bot alla webapp
 

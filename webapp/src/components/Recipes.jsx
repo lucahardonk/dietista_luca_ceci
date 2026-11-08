@@ -1,16 +1,17 @@
 import { useState } from 'react'
 import { formatKcal, formatQty } from '../lib/data'
-import ricetteRaw from '@data/ricette.json'
+import plansRaw from '@data/plans.json'
 
-const recipes = (Array.isArray(ricetteRaw?.ricette) ? ricetteRaw.ricette : []).map((r, i) => {
-  const ingredienti = Array.isArray(r.ingredienti) ? r.ingredienti : []
-  const sum = ingredienti.reduce((s, it) => s + (Number(it.kcal) || 0), 0)
+// Ricette in data/plans.json → note.ricette: [{titolo, ingredienti: [{nome, quantita_g, kcal}]}]
+const rawRecipes = plansRaw?.note?.ricette ?? []
+const recipes = (Array.isArray(rawRecipes) ? rawRecipes : []).map((r, i) => {
+  const ingredienti = Array.isArray(r?.ingredienti) ? r.ingredienti : []
   return {
-    id: r.id ?? i + 1,
-    titolo: r.titolo || 'Ricetta senza titolo',
-    descrizione: r.descrizione || '',
+    id: i + 1, // stessa numerazione del bot Telegram (/ricetta N)
+    titolo: r?.titolo || 'Ricetta senza titolo',
+    descrizione: r?.descrizione || '',
     ingredienti,
-    kcal: Number(r.kcal_totali) || sum,
+    kcal: ingredienti.reduce((s, it) => s + (Number(it.kcal) || 0), 0),
   }
 })
 
@@ -28,7 +29,7 @@ export default function Recipes() {
       <div className="sunday">
         <h2>Nessuna ricetta</h2>
         <p className="muted">
-          Aggiungi le ricette in <code>data/ricette.json</code>.
+          Aggiungi le ricette in <code>data/plans.json</code> (sezione <code>note.ricette</code>).
         </p>
       </div>
     )

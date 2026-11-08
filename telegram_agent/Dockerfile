@@ -15,7 +15,6 @@ COPY telegram_agent/bot.py telegram_agent/dieta_core.py ./
 ENV PYTHONUNBUFFERED=1 \
     TZ=Europe/Rome \
     DIETA_TZ=Europe/Rome \
-    DIETA_PLANS_PATH=/app/data/plans.json \
-    DIETA_RICETTE_PATH=/app/data/ricette.json
+    DIETA_PLANS_PATH=/app/data/plans.json
 
 CMD ["python", "-u", "bot.py"]
