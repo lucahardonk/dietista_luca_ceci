@@ -24,7 +24,7 @@ services:
     container_name: dietista-webapp
     restart: unless-stopped
     ports:
-      - "5173:5173"
+      - "7861:5173"
     volumes:
       - ./data:/app/data:Z
     environment:
