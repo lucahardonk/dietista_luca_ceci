@@ -1,8 +1,11 @@
 import { useRef, useState } from 'react'
 import { useLocalStorage } from './lib/hooks'
-import { DAY_SHORT, MONTHS, PROFILES, suggestedWeek, todayIndex } from './lib/data'
+import { DAY_SHORT, MONTHS, PROFILES, PROFILE_IDS, loadReport, suggestedWeek, todayIndex } from './lib/data'
+import { describeValidation, validatePlan } from './lib/normalize'
 import { DayMenu, Notes, ShoppingList, SideBySide } from './components/Views'
 import Recipes from './components/Recipes'
+import ErrorBoundary from './components/ErrorBoundary'
+import { resetLocalState } from './lib/recovery'
 import plansRaw from '@data/plans.json'
 
 const TABS = [
@@ -13,7 +16,12 @@ const TABS = [
   { id: 'note', label: 'Note', icon: '📝' },
 ]
 
+const TAB_IDS = TABS.map((t) => t.id)
 const now = new Date()
+// validatori per i valori salvati in localStorage: un valore corrotto torna al default
+const isMonth = (v) => Number.isInteger(v) && v >= 0 && v <= 11
+const isDay = (v) => Number.isInteger(v) && v >= 0 && v <= 6
+const isWeek = (v) => v === 'A' || v === 'B'
 const IS_DEV = import.meta.env.DEV
 
 function downloadJson() {
@@ -30,7 +38,7 @@ function downloadJson() {
 }
 
 export default function App() {
-  const [profileId, setProfileId] = useLocalStorage('dieta:profilo', 'luca')
+  const [profileId, setProfileId] = useLocalStorage('dieta:profilo', PROFILE_IDS[0] ?? 'luca', (v) => PROFILE_IDS.includes(v))
   const [uploadStatus, setUploadStatus] = useState(null) // null | 'ok' | 'err'
   const [uploadMsg, setUploadMsg] = useState('')
   const fileRef = useRef()
@@ -43,20 +51,45 @@ export default function App() {
     let text
     try { text = await file.text() } catch { setUploadStatus('err'); setUploadMsg('Impossibile leggere il file.'); return }
     let parsed
-    try { parsed = JSON.parse(text) } catch { setUploadStatus('err'); setUploadMsg('File non valido: JSON malformato.'); return }
-    if (!parsed?.profili) { setUploadStatus('err'); setUploadMsg('File non valido: campo "profili" mancante.'); return }
+    try {
+      parsed = JSON.parse(text)
+    } catch (err) {
+      console.error('[dieta] Upload rifiutato: JSON malformato.', err)
+      setUploadStatus('err'); setUploadMsg(`File non valido: JSON malformato (${err.message}).`); return
+    }
+    let report
+    try {
+      report = validatePlan(parsed)
+    } catch (err) {
+      console.error('[dieta] Upload rifiutato: validazione fallita.', err)
+      setUploadStatus('err'); setUploadMsg(`File non valido: ${err.message}`); return
+    }
+    if (report.warnings.length) console.warn(`[dieta] Avvisi sul file caricato (${report.warnings.length}):`, report.warnings)
+    if (!report.ok) {
+      console.error('[dieta] Upload rifiutato:', report.errors)
+      setUploadStatus('err'); setUploadMsg(`File rifiutato: ${describeValidation(report)}`); return
+    }
     try {
       const r = await fetch('/api/upload-plans', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })
       const data = await r.json()
-      if (data.ok) { setUploadStatus('ok'); setUploadMsg('Piano caricato ✓ — la pagina si aggiornerà automaticamente.') }
-      else { setUploadStatus('err'); setUploadMsg(data.error || 'Errore dal server.') }
-    } catch { setUploadStatus('err'); setUploadMsg('Endpoint non disponibile: riavvia con npm run dev.') }
+      if (data.ok) {
+        setUploadStatus('ok')
+        setUploadMsg(`Piano caricato ✓ — la pagina si aggiornerà automaticamente.${report.warnings.length ? ` (${report.warnings.length} avvisi: vedi console F12)` : ''}`)
+      } else {
+        console.error('[dieta] Upload rifiutato dal server:', data.error)
+        setUploadStatus('err'); setUploadMsg(`File rifiutato dal server: ${data.error || 'errore sconosciuto.'}`)
+      }
+    } catch (err) {
+      console.error('[dieta] Upload fallito:', err)
+      setUploadStatus('err'); setUploadMsg('Endpoint non disponibile: riavvia con npm run dev.')
+    }
   }
-  const [tab, setTab] = useLocalStorage('dieta:tab', 'menu')
-  const [monthIdx, setMonthIdx] = useLocalStorage('dieta:mese', now.getMonth())
-  const [weekId, setWeekId] = useLocalStorage('dieta:settimana', suggestedWeek(now))
-  const [dayIdx, setDayIdx] = useLocalStorage('dieta:giorno', todayIndex(now))
-  const [checked, setChecked] = useLocalStorage('dieta:spesa', {})
+  const [tab, setTab] = useLocalStorage('dieta:tab', 'menu', (v) => TAB_IDS.includes(v))
+  const [monthIdx, setMonthIdx] = useLocalStorage('dieta:mese', now.getMonth(), isMonth)
+  const [weekId, setWeekId] = useLocalStorage('dieta:settimana', suggestedWeek(now), isWeek)
+  const [dayIdx, setDayIdx] = useLocalStorage('dieta:giorno', todayIndex(now), isDay)
+  const [checked, setChecked] = useLocalStorage('dieta:spesa', {}, (v) => v !== null && typeof v === 'object' && !Array.isArray(v))
+  const noProfiles = PROFILE_IDS.length === 0
 
   const goToday = () => {
     setMonthIdx(now.getMonth())
@@ -89,6 +122,12 @@ export default function App() {
         <div className={`upload-banner ${uploadStatus}`} role="alert">
           {uploadMsg}
           <button type="button" aria-label="Chiudi" onClick={() => setUploadStatus(null)}>✕</button>
+        </div>
+      )}
+
+      {!loadReport.ok && (
+        <div className="upload-banner err" role="alert">
+          ⚠️ <span>data/plans.json non è valido: {describeValidation(loadReport)}{IS_DEV ? ' Carica un file corretto con ⬆ Carica.' : ''}</span>
         </div>
       )}
 
@@ -171,6 +210,13 @@ export default function App() {
       )}
 
       <main>
+        <ErrorBoundary key={`${tab}-${profileId}-${monthIdx}-${weekId}-${dayIdx}`} area={tab} compact>
+        {noProfiles ? (
+          <div className="sunday">
+            <h2>Nessun piano da mostrare</h2>
+            <p className="muted">Il file data/plans.json non contiene profili utilizzabili.</p>
+          </div>
+        ) : (<>
         {tab === 'menu' && <DayMenu profileId={profileId} monthIdx={monthIdx} weekId={weekId} dayIdx={dayIdx} />}
         {tab === 'insieme' && <SideBySide monthIdx={monthIdx} weekId={weekId} dayIdx={dayIdx} />}
         {tab === 'spesa' && (
@@ -178,10 +224,15 @@ export default function App() {
         )}
         {tab === 'ricette' && <Recipes />}
         {tab === 'note' && <Notes profileId={profileId} monthIdx={monthIdx} />}
+        </>)}
+        </ErrorBoundary>
       </main>
 
       <footer className="muted small">
-        Bozza non clinica da validare con un dietista. Dati da <code>data/plans.json</code>.
+        Bozza non clinica da validare con un dietista. Dati da <code>data/plans.json</code>.{' '}
+        <button type="button" className="link-btn" onClick={resetLocalState} title="Cancella le preferenze salvate nel browser (dieta:*)">
+          Azzera impostazioni locali
+        </button>
       </footer>
     </div>
   )

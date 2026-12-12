@@ -59,10 +59,10 @@ def profili_da(chiave: str) -> list[str]:
 
 
 def righe_pasto(gp: dict, pasto: str) -> list[str]:
-    items = gp.get(pasto, [])
+    items = dc.items_pasto(gp, pasto)
     out = [f"{ICONE[pasto]} <b>{dc.PASTI_LABEL[pasto]}</b> — {dc.fmt_kcal(dc.kcal_pasto(items))} kcal"]
     out += [f"  • {e(it['nome'])}: <b>{e(it['quantita'])}</b> · {dc.fmt_kcal(float(it.get('kcal') or 0))} kcal" for it in items]
-    for n in gp.get("note", {}).get(pasto, []):
+    for n in dc.note_pasto(gp, pasto):
         testo = n.get("testo") if isinstance(n, dict) else n
         out.append(f"  📝 <i>{e(testo)}</i>")
     return out
@@ -84,7 +84,7 @@ def testo_giorno(pid: str, d: date, pasti: Optional[list[str]] = None, intestazi
         righe.append(f"🔥 <b>Totale: {dc.fmt_kcal(tot)} kcal</b> (obiettivo {dc.fmt_kcal(prof['kcal_target'])})")
     elif len(pasti) > 1:
         righe.append(f"🔥 Totale {' + '.join(dc.PASTI_LABEL[p].lower() for p in pasti)}: "
-                     f"<b>{dc.fmt_kcal(sum(dc.kcal_pasto(gp.get(p, [])) for p in pasti))} kcal</b>")
+                     f"<b>{dc.fmt_kcal(sum(dc.kcal_pasto(dc.items_pasto(gp, p)) for p in pasti))} kcal</b>")
     return "\n".join(righe)
 
 
@@ -108,7 +108,7 @@ def menu_prossimi(chiave: str, n: int, pasti: list[str]) -> str:
                 continue
             righe = [f"👤 <b>{e(prof['nome'])}</b>"]
             for p in pasti:
-                items = gp.get(p, [])
+                items = dc.items_pasto(gp, p)
                 righe.append(f"{ICONE[p]} {dc.PASTI_LABEL[p]} ({dc.fmt_kcal(dc.kcal_pasto(items))} kcal): "
                              + "; ".join(f"{e(it['nome'])} {e(it['quantita'])}" for it in items))
             blocchi.append("\n".join(righe))
@@ -125,7 +125,7 @@ def kcal_giorno(chiave: str, d: date) -> str:
             righe.append("🎉 Domenica libera.")
         else:
             for p in dc.PASTI:
-                items = gp.get(p, [])
+                items = dc.items_pasto(gp, p)
                 righe.append(f"{ICONE[p]} {dc.PASTI_LABEL[p]}: <b>{dc.fmt_kcal(dc.kcal_pasto(items))} kcal</b>"
                              f" <i>({', '.join(e(it['nome']) + ' ' + e(it['quantita']) for it in items)})</i>")
             tot = gp.get("totale_kcal", round(dc.kcal_giorno(gp)))

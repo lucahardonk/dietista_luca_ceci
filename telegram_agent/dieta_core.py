@@ -163,19 +163,54 @@ def giorno_piano(prof: dict, d: date) -> Optional[dict]:
         raise ErroreDieta(f"Nel file mancano i dati per {mese} settimana {sett} {GIORNI[d.weekday()]}.") from e
 
 
+def _kcal_num(v) -> float:
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def items_pasto(gp: dict, pasto: str) -> list[dict]:
+    """Pasto normalizzato come lista di {nome, quantita, kcal}.
+
+    Accetta: lista di {nome, quantita, kcal} (formato originale), dict {ricetta, kcal}
+    (piatto unico), lista mista o stringa. Elementi non riconosciuti e chiavi sconosciute
+    vengono ignorati. Non modifica i dati originali.
+    """
+    raw = gp.get(pasto) if isinstance(gp, dict) else None
+    if raw is None:
+        return []
+    out = []
+    for it in raw if isinstance(raw, list) else [raw]:
+        if isinstance(it, str) and it.strip():
+            out.append({"nome": it.strip(), "quantita": "", "kcal": 0.0})
+        elif isinstance(it, dict):
+            if it.get("ricetta"):
+                out.append({"nome": f"🍳 {it['ricetta']}", "quantita": "1 porzione", "kcal": _kcal_num(it.get("kcal")), "ricetta": True})
+            elif it.get("nome"):
+                out.append({"nome": str(it["nome"]), "quantita": str(it.get("quantita") or ""), "kcal": _kcal_num(it.get("kcal"))})
+    return out
+
+
+def note_pasto(gp: dict, pasto: str) -> list:
+    note = gp.get("note") if isinstance(gp, dict) else None
+    lst = note.get(pasto, []) if isinstance(note, dict) else []
+    return lst if isinstance(lst, list) else [lst]
+
+
 def kcal_pasto(items: list) -> float:
-    return sum(float(it.get("kcal") or 0) for it in items)
+    return sum(_kcal_num(it.get("kcal")) for it in items if isinstance(it, dict))
 
 
 def kcal_giorno(gp: dict) -> float:
-    return sum(kcal_pasto(gp.get(p, [])) for p in PASTI)
+    return sum(kcal_pasto(items_pasto(gp, p)) for p in PASTI)
 
 
 def testo_pasto(gp: dict, pasto: str, indent: str = "") -> list[str]:
-    items = gp.get(pasto, [])
+    items = items_pasto(gp, pasto)
     righe = [f"{indent}**{PASTI_LABEL[pasto]}** — {fmt_kcal(kcal_pasto(items))} kcal"]
     righe += [f"{indent}  - {it['nome']}: {it['quantita']} ({fmt_kcal(float(it.get('kcal') or 0))} kcal)" for it in items]
-    for n in gp.get("note", {}).get(pasto, []):
+    for n in note_pasto(gp, pasto):
         righe.append(f"{indent}  📝 Nota{(' del ' + n['data']) if isinstance(n, dict) and n.get('data') else ''}: "
                      f"{n['testo'] if isinstance(n, dict) else n}")
     return righe
@@ -211,7 +246,7 @@ def aggrega(prof: dict, date_: list[date]) -> dict[tuple[str, str], float]:
         if gp is None:
             continue
         for p in PASTI:
-            for it in gp.get(p, []):
+            for it in items_pasto(gp, p):
                 q, u = parse_quantita(it["quantita"])
                 tot[(it["nome"], u)] = tot.get((it["nome"], u), 0) + q
     return tot
@@ -339,7 +374,7 @@ def _modifica_pasto(profilo: str, giorno: str, pasto: str, nuovo_contenuto: list
         nuovi.append({"nome": nome, "quantita": quantita, "kcal": int(kcal) if kcal.is_integer() else round(kcal, 1)})
 
     gp, descr = trova_giorno_modificabile(prof, giorno, mese, settimana)
-    vecchio_pasto, vecchio_tot = kcal_pasto(gp.get(p, [])), gp.get("totale_kcal", round(kcal_giorno(gp)))
+    vecchio_pasto, vecchio_tot = kcal_pasto(items_pasto(gp, p)), gp.get("totale_kcal", round(kcal_giorno(gp)))
     gp[p] = nuovi
     gp["totale_kcal"] = round(kcal_giorno(gp))
     salva(dati)
@@ -385,15 +420,15 @@ def _confronta_oggi() -> str:
     for pasto in PASTI:
         righe += ["", f"### {PASTI_LABEL[pasto]}"]
         for p, g in giorni:
-            items = g.get(pasto, [])
+            items = items_pasto(g, pasto)
             righe.append(f"- **{p['nome']}** ({fmt_kcal(kcal_pasto(items))} kcal): "
                          + "; ".join(f"{it['nome']} {it['quantita']}" for it in items))
-        insiemi = [{it["nome"] for it in g.get(pasto, [])} for _, g in giorni]
+        insiemi = [{it["nome"] for it in items_pasto(g, pasto)} for _, g in giorni]
         comuni = set.intersection(*insiemi) if insiemi else set()
         if comuni and all(s == insiemi[0] for s in insiemi):
             tot = {}
             for _, g in giorni:
-                for it in g.get(pasto, []):
+                for it in items_pasto(g, pasto):
                     q, u = parse_quantita(it["quantita"])
                     tot[(it["nome"], u)] = tot.get((it["nome"], u), 0) + q
             righe.append("👩‍🍳 Stessi ingredienti: si può cucinare insieme e poi dividere le porzioni. Da preparare in totale: "

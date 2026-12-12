@@ -219,3 +219,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 .abacus.donotdelete
+
+# copia automatica dell'ultimo plans.json prima di un "Carica" dalla webapp
+data/plans.prev.json
+data/*.tmp
