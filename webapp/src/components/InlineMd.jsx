@@ -2,7 +2,7 @@
 const TOKEN = /(\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g
 
 export default function InlineMd({ text }) {
-  return text.split(TOKEN).map((part, i) => {
+  return String(text ?? '').split(TOKEN).map((part, i) => {
     if (part.startsWith('**') && part.endsWith('**')) return <strong key={i}>{part.slice(2, -2)}</strong>
     const link = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/)
     if (link)

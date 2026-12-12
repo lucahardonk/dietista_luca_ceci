@@ -5,6 +5,7 @@ import {
   DAYS,
   MEALS,
   PROFILES,
+  PROFILE_IDS,
   combineItems,
   conflictingFoods,
   formatKcal,
@@ -28,8 +29,9 @@ function SundayFree({ note }) {
 /* ---------------------------- Menu giornaliero --------------------------- */
 export function DayMenu({ profileId, monthIdx, weekId, dayIdx }) {
   const week = getWeek(profileId, monthIdx, weekId)
-  if (dayIdx === 6) return <SundayFree note={week.sundayNote} />
-  const day = week.days[dayIdx]
+  if (dayIdx === 6) return <SundayFree note={week?.sundayNote} />
+  const day = week?.days[dayIdx]
+  if (!day) return <p className="muted">Nessun dato per questo giorno.</p>
   const profile = PROFILES[profileId]
   const computed = MEALS.reduce((s, m) => s + (day.meals[m.key]?.items.reduce((a, it) => a + it.kcal, 0) ?? 0), 0)
   return (
@@ -57,8 +59,11 @@ export function DayMenu({ profileId, monthIdx, weekId, dayIdx }) {
 
 /* ---------------------------- Vista affiancata --------------------------- */
 export function SideBySide({ monthIdx, weekId, dayIdx }) {
-  if (dayIdx === 6) return <SundayFree note={getWeek('luca', monthIdx, weekId).sundayNote} />
-  const days = { luca: getDay('luca', monthIdx, weekId, dayIdx), cecilia: getDay('cecilia', monthIdx, weekId, dayIdx) }
+  // i primi due profili del file (di norma luca e cecilia)
+  const ids = PROFILE_IDS.slice(0, 2)
+  if (dayIdx === 6) return <SundayFree note={getWeek(ids[0], monthIdx, weekId)?.sundayNote} />
+  const days = Object.fromEntries(ids.map((id) => [id, getDay(id, monthIdx, weekId, dayIdx)]).filter(([, d]) => d))
+  if (!Object.keys(days).length) return <p className="muted">Nessun dato per questo giorno.</p>
   return (
     <section>
       <div className="pair-totals">
@@ -70,21 +75,21 @@ export function SideBySide({ monthIdx, weekId, dayIdx }) {
         ))}
       </div>
       {MEALS.map((m) => {
-        const l = days.luca.meals[m.key]
-        const c = days.cecilia.meals[m.key]
-        const shared = m.key === 'pranzo' || m.key === 'cena'
+        const entries = Object.entries(days).map(([id, d]) => [id, d.meals[m.key]])
+        const shared = (m.key === 'pranzo' || m.key === 'cena') && entries.length > 1
         return (
           <div key={m.key} className="pair-row">
             <div className="pair-cols">
-              <MealCard meal={m} data={l} profileId="luca" compact />
-              <MealCard meal={m} data={c} profileId="cecilia" compact />
+              {entries.map(([id, data]) => (
+                <MealCard key={id} meal={m} data={data} profileId={id} compact />
+              ))}
             </div>
             {shared && (
               <div className="cook-box">
                 <h4>👩‍🍳 Da preparare per entrambi ({m.label.toLowerCase()})</h4>
                 <ul>
-                  {combineItems(l.items, c.items).map((it) => (
-                    <li key={it.food}>
+                  {combineItems(entries[0][1]?.items, entries[1][1]?.items).map((it) => (
+                    <li key={`${it.food}|${it.unit}`}>
                       <span>{it.food}</span>
                       <strong>{formatQty(it.qty, it.unit)}</strong>
                     </li>
@@ -102,8 +107,10 @@ export function SideBySide({ monthIdx, weekId, dayIdx }) {
 
 /* --------------------------- Lista della spesa --------------------------- */
 export function ShoppingList({ monthIdx, weekId, checked, setChecked }) {
-  const month = plans.luca.months[monthIdx]
-  const items = getWeek('luca', monthIdx, weekId).shopping
+  const firstId = PROFILE_IDS[0]
+  const month = plans[firstId]?.months[monthIdx]
+  const items = getWeek(firstId, monthIdx, weekId)?.shopping ?? []
+  if (!month) return <p className="muted">Nessuna lista della spesa disponibile.</p>
   const prefix = `${month.name}:${weekId}:`
   const done = items.filter((it) => checked[prefix + it.food]).length
 
@@ -131,7 +138,7 @@ export function ShoppingList({ monthIdx, weekId, checked, setChecked }) {
         </button>
       </div>
       <div className="progress" aria-label={`${done} di ${items.length} acquistati`}>
-        <div style={{ width: `${(done / items.length) * 100}%` }} />
+        <div style={{ width: `${items.length ? (done / items.length) * 100 : 0}%` }} />
       </div>
       <p className="small muted">
         {done} di {items.length} articoli presi
@@ -140,7 +147,7 @@ export function ShoppingList({ monthIdx, weekId, checked, setChecked }) {
         {items.map((it) => {
           const on = !!checked[prefix + it.food]
           return (
-            <li key={it.food} className={on ? 'done' : ''}>
+            <li key={`${it.food}|${it.unit}`} className={on ? 'done' : ''}>
               <label>
                 <input type="checkbox" checked={on} onChange={() => toggle(it.food)} />
                 <span className="food">{it.food}</span>
@@ -156,10 +163,11 @@ export function ShoppingList({ monthIdx, weekId, checked, setChecked }) {
 
 /* ---------------------------------- Note --------------------------------- */
 export function Notes({ profileId, monthIdx }) {
+  const conflicts = useMemo(() => conflictingFoods(profileId), [profileId])
   const plan = plans[profileId]
   const profile = PROFILES[profileId]
+  if (!plan || !profile) return <p className="muted">Profilo non disponibile.</p>
   const month = plan.months[monthIdx]
-  const conflicts = useMemo(() => conflictingFoods(profileId), [profileId])
   const reflux = plan.notes.find((n) => n.title.startsWith('Reflusso'))
   const others = plan.notes.filter((n) => n !== reflux)
 

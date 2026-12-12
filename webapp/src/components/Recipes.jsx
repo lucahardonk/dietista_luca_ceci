@@ -4,12 +4,14 @@ import plansRaw from '@data/plans.json'
 
 // Ricette in data/plans.json → note.ricette: [{titolo, ingredienti: [{nome, quantita_g, kcal}]}]
 const rawRecipes = plansRaw?.note?.ricette ?? []
+// Campi extra (es. kcal_base, note) sono opzionali; chiavi sconosciute ignorate.
 const recipes = (Array.isArray(rawRecipes) ? rawRecipes : []).map((r, i) => {
-  const ingredienti = Array.isArray(r?.ingredienti) ? r.ingredienti : []
+  const ingredienti = (Array.isArray(r?.ingredienti) ? r.ingredienti : []).filter((it) => it && typeof it === 'object')
   return {
     id: i + 1, // stessa numerazione del bot Telegram (/ricetta N)
-    titolo: r?.titolo || 'Ricetta senza titolo',
-    descrizione: r?.descrizione || '',
+    titolo: String(r?.titolo || 'Ricetta senza titolo'),
+    descrizione: String(r?.descrizione || ''),
+    note: typeof r?.note === 'string' ? r.note : '',
     ingredienti,
     kcal: ingredienti.reduce((s, it) => s + (Number(it.kcal) || 0), 0),
   }
@@ -56,10 +58,11 @@ export default function Recipes() {
               <span className="kcal-pill">{formatKcal(r.kcal)} kcal</span>
             </header>
             {r.descrizione && <p className="recipe-desc muted small">{r.descrizione}</p>}
+            {r.note && <p className="recipe-desc muted small">📝 {r.note}</p>}
             <ul className="items">
               {r.ingredienti.map((it, i) => (
                 <li key={i}>
-                  <span className="food">{it.nome}</span>
+                  <span className="food">{String(it.nome ?? '?')}</span>
                   <span className="qty">{formatQty(Number(it.quantita_g) || 0, 'g')}</span>
                   <span className="item-kcal">{formatKcal(Number(it.kcal) || 0)} kcal</span>
                 </li>

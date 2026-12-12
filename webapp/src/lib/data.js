@@ -1,5 +1,6 @@
 // Unica fonte di verità: data/plans.json alla radice della repo (alias Vite "@data").
 import source from '@data/plans.json'
+import { DAY_KEYS, MONTH_KEYS, buildRecipeIndex, normalizeMeal, normalizeNotes, parseQuantita, validatePlan } from './normalize'
 
 export const MEALS = [
   { key: 'colazione', label: 'Colazione', icon: '☕' },
@@ -9,48 +10,51 @@ export const MEALS = [
   { key: 'cena', label: 'Cena', icon: '🍲' },
 ]
 
-const MONTH_KEYS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre']
-const DAY_KEYS = ['lunedi', 'martedi', 'mercoledi', 'giovedi', 'venerdi', 'sabato']
 export const DAYS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato']
 export const MONTHS = MONTH_KEYS.map((m) => m[0].toUpperCase() + m.slice(1))
+export { parseQuantita }
 
-/** "150 g" -> { qty: 150, unit: 'g' }; "Bietole (1600 g)" -> { food, qty, unit } */
-export function parseQuantita(q) {
-  const m = String(q ?? '').trim().match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/)
-  return m ? { qty: Number(m[1].replace(',', '.')), unit: m[2] || '' } : { qty: 0, unit: String(q ?? '') }
-}
 function parseSpesa(s) {
   const m = String(s).match(/^(.*?)\s*\(([^)]*)\)\s*$/)
   return m ? { food: m[1], ...parseQuantita(m[2]) } : { food: String(s), qty: 0, unit: '' }
 }
 const round1 = (n) => Math.round(n * 10) / 10
+const asArray = (v) => (Array.isArray(v) ? v : [])
+const asStrings = (v) => asArray(v).map((x) => String(x ?? ''))
 
-/** Converte lo schema di data/plans.json nella struttura interna usata dai componenti. */
-function adaptProfile(p) {
-  const info = p.info || {}
+/** Converte lo schema di data/plans.json nella struttura interna usata dai componenti.
+ *  Tollera pasti come lista di {nome,quantita,kcal}, come dict {ricetta,kcal} o liste miste. */
+function adaptProfile(id, p, recipes) {
+  const info = p?.info && typeof p.info === 'object' ? p.info : {}
+  const warn = (w) => console.warn(`[plans.json] ${id}: ${w}`)
   return {
-    title: info.titolo || `Piano alimentare di ${p.nome}`,
-    summary: info.sintesi || [],
-    notes: (info.sezioni || []).map((s) => ({ title: s.titolo, paragraphs: s.paragrafi })),
+    title: String(info.titolo || `Piano alimentare di ${p?.nome || id}`),
+    summary: asStrings(info.sintesi),
+    notes: asArray(info.sezioni)
+      .filter((s) => s && typeof s === 'object')
+      .map((s) => ({ title: String(s.titolo ?? 'Senza titolo'), paragraphs: asStrings(s.paragrafi) })),
     months: MONTH_KEYS.map((mk, mi) => ({
       name: MONTHS[mi],
-      vegetables: p.stagionalita?.[mk]?.verdura || [],
-      fruits: p.stagionalita?.[mk]?.frutta || [],
+      vegetables: asStrings(p?.stagionalita?.[mk]?.verdura),
+      fruits: asStrings(p?.stagionalita?.[mk]?.frutta),
       weeks: ['A', 'B'].map((wk) => {
         const days = DAY_KEYS.map((dk, di) => {
-          const d = p.piani?.[mk]?.[wk]?.[dk] || {}
+          const raw = p?.piani?.[mk]?.[wk]?.[dk]
+          const d = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+          const notes = d.note && typeof d.note === 'object' ? d.note : {}
           const meals = {}
           for (const { key } of MEALS) {
-            const items = (d[key] || []).map((it) => ({ food: it.nome, ...parseQuantita(it.quantita), kcal: Number(it.kcal) || 0 }))
-            meals[key] = { items, kcal: round1(items.reduce((s, it) => s + it.kcal, 0)), note: d.note?.[key] || [] }
+            const items = normalizeMeal(d[key], recipes, (w) => warn(`${mk} ${wk} ${dk} · ${key}: ${w}`))
+            meals[key] = { items, kcal: round1(items.reduce((s, it) => s + it.kcal, 0)), note: normalizeNotes(notes[key]) }
           }
           const sum = Object.values(meals).reduce((s, m) => s + m.kcal, 0)
-          return { name: DAYS[di], kcal: d.totale_kcal ?? Math.round(sum), meals }
+          const tot = Number(d.totale_kcal)
+          return { name: DAYS[di], kcal: Number.isFinite(tot) ? tot : Math.round(sum), meals }
         })
         return {
           id: wk,
           days,
-          shopping: (p.spesa?.[mk]?.[wk] || []).map(parseSpesa),
+          shopping: asArray(p?.spesa?.[mk]?.[wk]).map(parseSpesa),
           averageKcal: days.reduce((s, d) => s + d.kcal, 0) / days.length,
           sundayNote: 'libera, calorie non predeterminate.',
         }
@@ -59,18 +63,45 @@ function adaptProfile(p) {
   }
 }
 
-/** Note per migliorare il piano (data/plans.json → note.elenco), l'ultima in fondo. */
-export const planNotes = Array.isArray(source.note?.elenco) ? source.note.elenco : []
+/** Esito della validazione del file caricato all'avvio (mostrato nell'app se ci sono errori). */
+export const loadReport = (() => {
+  try {
+    return validatePlan(source)
+  } catch (e) {
+    return { ok: false, errors: [`Errore inatteso durante la validazione: ${e.message}`], warnings: [] }
+  }
+})()
+if (!loadReport.ok) console.error('[plans.json] File non valido:', loadReport.errors)
+if (loadReport.warnings.length) console.warn(`[plans.json] ${loadReport.warnings.length} avvisi:`, loadReport.warnings)
 
-export const plans = Object.fromEntries(Object.entries(source.profili).map(([id, p]) => [id, adaptProfile(p)]))
+const profiliRaw = source && typeof source.profili === 'object' && !Array.isArray(source.profili) && source.profili ? source.profili : {}
+const recipeIndex = buildRecipeIndex(source)
+
+/** Note per migliorare il piano (data/plans.json → note.elenco), l'ultima in fondo. */
+export const planNotes = asArray(source?.note?.elenco).filter((n) => n && typeof n === 'object')
+
+export const plans = Object.fromEntries(
+  Object.entries(profiliRaw).flatMap(([id, p]) => {
+    try {
+      return [[id, adaptProfile(id, p, recipeIndex)]]
+    } catch (e) {
+      console.error(`[plans.json] Profilo "${id}" ignorato: impossibile interpretarlo.`, e)
+      return []
+    }
+  }),
+)
 
 const COLORS = { luca: 'var(--luca)', cecilia: 'var(--cecilia)' }
 export const PROFILES = Object.fromEntries(
-  Object.entries(source.profili).map(([id, p]) => [
-    id,
-    { id, name: p.nome, target: p.kcal_target, note: p.note || '', exclusions: p.esclusioni || [], color: COLORS[id] || 'var(--brand)' },
-  ]),
+  Object.keys(plans).map((id) => {
+    const p = profiliRaw[id] || {}
+    return [
+      id,
+      { id, name: String(p.nome || id), target: Number(p.kcal_target) || 0, note: String(p.note || ''), exclusions: asStrings(p.esclusioni), color: COLORS[id] || 'var(--brand)' },
+    ]
+  }),
 )
+export const PROFILE_IDS = Object.keys(PROFILES)
 export const DAY_SHORT = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom']
 
 /**
@@ -94,7 +125,7 @@ export function flagsFor(profileId, food) {
 }
 
 export function getWeek(profileId, monthIdx, weekId) {
-  return plans[profileId].months[monthIdx].weeks.find((w) => w.id === weekId)
+  return plans[profileId]?.months[monthIdx]?.weeks.find((w) => w.id === weekId) ?? null
 }
 
 export function getDay(profileId, monthIdx, weekId, dayIdx) {
@@ -102,12 +133,13 @@ export function getDay(profileId, monthIdx, weekId, dayIdx) {
 }
 
 export function formatQty(qty, unit) {
+  if (!Number.isFinite(qty) || qty <= 0) return unit || ''
   const n = Number.isInteger(qty) ? qty : qty.toFixed(1).replace('.', ',')
   return `${n} ${unit}`
 }
 
 export function formatKcal(k) {
-  return Math.round(k).toLocaleString('it-IT')
+  return Math.round(Number(k) || 0).toLocaleString('it-IT')
 }
 
 /** Settimana suggerita: alternanza A–B–A–B per lunedì del mese (la prima settimana è A). */
@@ -128,7 +160,9 @@ export function todayIndex(date = new Date()) {
 /** Somma per ingrediente delle porzioni di due pasti (stessi ingredienti per entrambi). */
 export function combineItems(a = [], b = []) {
   const map = new Map()
-  for (const it of [...a, ...b]) {
+  // le ricette si espandono nei loro ingredienti (già riscalati sulla porzione)
+  const expand = (list) => list.flatMap((it) => (it.isRecipe && it.ingredients?.length ? it.ingredients : [it]))
+  for (const it of [...expand(a), ...expand(b)]) {
     const key = `${it.food}|${it.unit}`
     const prev = map.get(key)
     map.set(key, prev ? { ...prev, qty: prev.qty + it.qty } : { food: it.food, unit: it.unit, qty: it.qty })
@@ -139,11 +173,11 @@ export function combineItems(a = [], b = []) {
 /** Alimenti del piano che contrastano con le esigenze del profilo. */
 export function conflictingFoods(profileId) {
   const found = new Map()
-  for (const m of plans[profileId].months)
+  for (const m of plans[profileId]?.months ?? [])
     for (const w of m.weeks)
       for (const d of w.days)
         for (const meal of Object.values(d.meals))
-          for (const it of meal.items) {
+          for (const it of meal.items.flatMap((x) => [x, ...(x.ingredients ?? [])])) {
             const f = flagsFor(profileId, it.food)
             if (f.length) found.set(it.food, f)
           }

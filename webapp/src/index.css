@@ -234,3 +234,14 @@ footer { margin-top: 24px; text-align: center; }
 @media (min-width: 720px) {
   .recipe-grid > :first-child { grid-column: auto; }
 }
+
+/* ---- Robustezza: errori leggibili e ricette nei pasti ---- */
+.error-box { margin: 16px; padding: 16px 18px; border-radius: 12px; background: #fff7ed; border: 1px solid #fdba74; color: #7c2d12; }
+.error-box.compact { margin: 12px 0; }
+.error-box h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.error-box pre { white-space: pre-wrap; word-break: break-word; background: #fff; border: 1px solid #fed7aa; border-radius: 8px; padding: 8px 10px; font-size: 0.8rem; }
+.error-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.error-actions button { border: 1px solid #fdba74; background: #fff; color: inherit; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+.link-btn { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+.items li.recipe-item .food { font-weight: 600; }
+.items li .recipe-ingredients { grid-column: 1 / -1; line-height: 1.35; }
