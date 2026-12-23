@@ -43,7 +43,7 @@ export function DayMenu({ profileId, monthIdx, weekId, dayIdx }) {
           </p>
           <p className="big">circa {formatKcal(day.kcal)} kcal</p>
           <p className="muted small">
-            Obiettivo {formatKcal(profile.target)} kcal · somma alimenti {formatKcal(computed)} kcal · media lun–sab
+            Obiettivo ~{formatKcal(profile.target)} kcal · somma alimenti {formatKcal(computed)} kcal · media lun–sab
             della settimana {formatKcal(week.averageKcal)} kcal
           </p>
         </div>

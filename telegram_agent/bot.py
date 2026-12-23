@@ -135,7 +135,7 @@ def kcal_giorno(chiave: str, d: date) -> str:
 
 
 def segmenti_piano(date_: list[date]) -> str:
-    """Raggruppa le date per mese/settimana del piano: evidenzia i cambi di settimana A↔B e di mese."""
+    """Raggruppa le date per mese/settimana del piano: evidenzia i cambi di settimana (A/B/C/D) e di mese."""
     seg: list[tuple[str, list[date]]] = []
     for d in date_:
         k = f"{dc.MESI[d.month - 1]} sett. {dc.settimana_per_data(d)}"
@@ -310,7 +310,7 @@ Leggo i piani della webapp (stesso file <code>plans.json</code>), le ricette (se
 /profilo luca | cecilia | entrambi — chi mostrare di default
 /help — questo messaggio
 
-<i>Aggiungi un nome a qualsiasi richiesta (luca, ceci, entrambi). La spesa tiene conto dei cambi di settimana A/B e di mese; la domenica è libera.</i>"""
+<i>Aggiungi un nome a qualsiasi richiesta (luca, ceci, entrambi). La spesa tiene conto dei cambi di settimana A/B/C/D e di mese; la domenica è libera.</i>"""
 
 
 def _is_allowed(update: Update) -> bool:

@@ -35,7 +35,7 @@ Avvio consigliato con Docker: vedi [../DOCKER.md](../DOCKER.md).
   Nei log compare `🧭 interpretato: {...}` con quello che il bot ha capito.
 - A ogni avvio il bot manda a ogni ID autorizzato un riepilogo dei comandi con la tastiera di bottoni
   (solo a chi ha già premuto **Avvia** sul bot almeno una volta: Telegram non permette altrimenti).
-- Le liste della spesa calcolano **ogni giorno con il suo mese e la sua settimana A/B**: se il periodo
+- Le liste della spesa calcolano **ogni giorno con il suo mese e la sua settimana A/B/C/D**: se il periodo
   attraversa un cambio di settimana o di mese lo vedi nell'intestazione
   (es. `novembre sett. B (sab 28, dom 29) → novembre sett. A (lun 30)`). La domenica (libera) è esclusa.
 - Con entrambi i profili la spesa mostra il totale e la ripartizione `(L 150 + C 100)`.

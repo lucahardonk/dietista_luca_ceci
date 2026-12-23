@@ -21,7 +21,7 @@ const now = new Date()
 // validatori per i valori salvati in localStorage: un valore corrotto torna al default
 const isMonth = (v) => Number.isInteger(v) && v >= 0 && v <= 11
 const isDay = (v) => Number.isInteger(v) && v >= 0 && v <= 6
-const isWeek = (v) => v === 'A' || v === 'B'
+const isWeek = (v) => ['A', 'B', 'C', 'D'].includes(v)
 const IS_DEV = import.meta.env.DEV
 
 function downloadJson() {
@@ -158,7 +158,7 @@ export default function App() {
                 style={{ '--accent': p.color }}
                 onClick={() => setProfileId(p.id)}
               >
-                {p.name} <small>{p.target} kcal</small>
+                {p.name} <small>~{p.target} kcal</small>
               </button>
             ))}
           </div>
@@ -181,7 +181,7 @@ export default function App() {
             </button>
           </div>
           <div className="segmented week" role="group" aria-label="Settimana">
-            {['A', 'B'].map((w) => (
+            {['A', 'B', 'C', 'D'].map((w) => (
               <button key={w} type="button" className={weekId === w ? 'active' : ''} onClick={() => setWeekId(w)}>
                 Sett. {w}
               </button>
@@ -204,7 +204,7 @@ export default function App() {
           </div>
         )}
         <p className="hint small muted">
-          Alternare le settimane A–B–A–B nel mese. Settimana suggerita oggi: <strong>{suggestedWeek(now)}</strong>.
+          Alternare le settimane A–B–C–D nel mese. Settimana suggerita oggi: <strong>{suggestedWeek(now)}</strong>.
         </p>
       </div>
       )}

@@ -86,7 +86,7 @@ Valori ammessi:
   calcolata dalla tabella valori energetici del profilo (se l'alimento è presente), altrimenti viene chiesta.
 
 ### Come funzionano date e settimane
-- La settimana A/B segue la stessa regola della webapp: nel mese, la settimana del 1° lunedì è A, poi B, A, B…
+- La settimana A/B/C/D segue la stessa regola della webapp: nel mese, la settimana del 1° lunedì è A, poi B, C, D (con 5 lunedì si ricomincia da A).
 - La domenica è libera: nessun menu, e non è conteggiata nella lista della spesa.
 - I piani sono "giorni-tipo": modificare il pranzo di lunedì 2 novembre (settimana A) cambia il pranzo
   di **tutti** i lunedì A di novembre. Per un giorno-tipo specifico usare `mese` e `settimana`.

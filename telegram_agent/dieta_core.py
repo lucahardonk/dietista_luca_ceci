@@ -35,6 +35,7 @@ PASTI_LABEL = {"colazione": "Colazione", "spuntino_mattina": "Spuntino mattina",
 PASTI_ALIAS = {"spuntino": "spuntino_mattina", "merenda": "spuntino_pomeriggio", "pranzo": "pranzo",
                "cena": "cena", "colazione": "colazione"}
 MAX_GIORNI_SPESA = 14
+SETTIMANE = ["A", "B", "C", "D"]  # rotazione A-B-C-D per lunedi del mese
 
 
 class ErroreDieta(ValueError):
@@ -80,9 +81,10 @@ def oggi() -> date:
 
 
 def settimana_per_data(d: date) -> str:
-    """Alternanza A–B–A–B per lunedì del mese: la settimana del 1° lunedì è A (stessa regola della webapp)."""
+    """Rotazione A–B–C–D per lunedì del mese: la settimana del 1° lunedì è A (stessa regola della webapp).
+    Se un mese ha 5 lunedì, la quinta settimana ricomincia da A."""
     lunedi = sum(1 for g in range(1, d.day + 1) if date(d.year, d.month, g).weekday() == 0)
-    return "A" if (max(lunedi, 1) - 1) % 2 == 0 else "B"
+    return SETTIMANE[(max(lunedi, 1) - 1) % len(SETTIMANE)]
 
 
 def fmt_data(d: date) -> str:
@@ -188,7 +190,8 @@ def items_pasto(gp: dict, pasto: str) -> list[dict]:
             if it.get("ricetta"):
                 out.append({"nome": f"🍳 {it['ricetta']}", "quantita": "1 porzione", "kcal": _kcal_num(it.get("kcal")), "ricetta": True})
             elif it.get("nome"):
-                out.append({"nome": str(it["nome"]), "quantita": str(it.get("quantita") or ""), "kcal": _kcal_num(it.get("kcal"))})
+                out.append({"nome": str(it["nome"]), "quantita": str(it.get("quantita") or ""), "kcal": _kcal_num(it.get("kcal")),
+                            "grammi": _kcal_num(it.get("grammi")) or None})
     return out
 
 
@@ -258,6 +261,45 @@ def intestazione_periodo(date_: list[date]) -> str:
     return s + (f", di cui {dom} domenica/e libera/e esclusa/e)" if dom else ")")
 
 
+def calcola_grammi(prof: dict, nome: str, kcal: float) -> Optional[float]:
+    """Grammi corrispondenti a `kcal` per un alimento: grammi = kcal / (kcal per 100 g / 100).
+
+    La conversione calorie->grammi non e' universale: dipende dall'alimento
+    (densita' energetica). I valori kcal/100 g della tabella derivano a loro
+    volta dai fattori di conversione energetica dei macronutrienti
+    (proteine 4, carboidrati 4, grassi 9, alcol 7, fibra 2 kcal/g; fattori
+    Atwater generali, FAO Food and Nutrition Paper 77; Reg. UE 1169/2011).
+    Restituisce None se l'alimento non e' in tabella.
+    """
+    tab = prof.get("info", {}).get("valori_energetici_kcal_100g", {})
+    per100 = tab.get(nome)
+    if per100 is None:
+        low = {k.lower(): v for k, v in tab.items()}
+        per100 = low.get(nome.lower())
+    if not per100:
+        return None
+    return round(kcal / (per100 / 100))
+
+
+def grammi_pasto(items: list) -> float:
+    """Peso totale (g) degli alimenti solidi del pasto; i liquidi in ml sono esclusi."""
+    tot = 0.0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        if it.get("grammi"):
+            tot += float(it["grammi"])
+        else:
+            q, u = parse_quantita(it.get("quantita", ""))
+            if u == "g":
+                tot += q
+    return tot
+
+
+def grammi_giorno(gp: dict) -> float:
+    return sum(grammi_pasto(items_pasto(gp, p)) for p in PASTI)
+
+
 def calcola_kcal(prof: dict, nome: str, quantita: str) -> Optional[float]:
     tab = prof.get("info", {}).get("valori_energetici_kcal_100g", {})
     per100 = tab.get(nome)
@@ -284,8 +326,8 @@ def trova_giorno_modificabile(prof: dict, giorno: str, mese: Optional[str], sett
             mese = mese or MESI[d.month - 1]
             settimana = settimana or settimana_per_data(d)
         mk, sk = norm_mese(mese), str(settimana).strip().upper()
-        if sk not in ("A", "B"):
-            raise ErroreDieta("La settimana deve essere 'A' o 'B'.")
+        if sk not in SETTIMANE:
+            raise ErroreDieta("La settimana deve essere 'A', 'B', 'C' o 'D'.")
         if g == "domenica":
             raise ErroreDieta("La domenica è libera: non ci sono pasti da modificare.")
         return prof["piani"][mk][sk][g], f"{GIORNI_LABEL[GIORNI.index(g)]}, {mk} settimana {sk}"
@@ -371,7 +413,12 @@ def _modifica_pasto(profilo: str, giorno: str, pasto: str, nuovo_contenuto: list
             raise ErroreDieta(f"Alimento '{nome}': kcal non numeriche ({kcal!r}).") from e
         if kcal < 0:
             raise ErroreDieta(f"Alimento '{nome}': kcal negative non ammesse.")
-        nuovi.append({"nome": nome, "quantita": quantita, "kcal": int(kcal) if kcal.is_integer() else round(kcal, 1)})
+        nuovo = {"nome": nome, "quantita": quantita, "kcal": int(kcal) if kcal.is_integer() else round(kcal, 1)}
+        if parse_quantita(quantita)[1] == "g":
+            g = calcola_grammi(prof, nome, kcal)
+            if g is not None:
+                nuovo["grammi"] = int(g)
+        nuovi.append(nuovo)
 
     gp, descr = trova_giorno_modificabile(prof, giorno, mese, settimana)
     vecchio_pasto, vecchio_tot = kcal_pasto(items_pasto(gp, p)), gp.get("totale_kcal", round(kcal_giorno(gp)))
@@ -382,7 +429,7 @@ def _modifica_pasto(profilo: str, giorno: str, pasto: str, nuovo_contenuto: list
              *testo_pasto(gp, p),
              f"Pasto: {fmt_kcal(vecchio_pasto)} → {fmt_kcal(kcal_pasto(nuovi))} kcal.",
              f"**Nuovo totale giornata: {fmt_kcal(gp['totale_kcal'])} kcal** (prima {fmt_kcal(vecchio_tot)}; obiettivo {fmt_kcal(prof['kcal_target'])}).",
-             "Nota: la modifica vale per questo giorno-tipo, quindi per tutte le settimane dello stesso mese che usano la stessa settimana (A o B).",
+             "Nota: la modifica vale per questo giorno-tipo, quindi per tutte le settimane dello stesso mese che usano la stessa settimana (A, B, C o D).",
              f"Salvato in {PLANS_PATH.name}. Riavviare/ricaricare la webapp per vederlo."]
     return "\n".join(righe)
 

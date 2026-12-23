@@ -36,13 +36,13 @@ The peculiarity of the project is the deployment: everything runs in Docker on m
 <a id="operation"></a>
 ## ⚙️ How It Works
 
-All the plans live in a single file, [`data/plans.json`](data/plans.json): profiles, menus per month / week A-B / day, shopping lists, seasonal produce, notes and recipes. Two interfaces read it:
+All the plans live in a single file, [`data/plans.json`](data/plans.json): profiles, menus per month / week A-B-C-D / day, shopping lists, seasonal produce, notes and recipes. Two interfaces read it:
 
 **Web app** (React + Vite)
 
 | Tab | What it shows |
 | --- | --- |
-| Menu | Profile, month, week A/B and day; 5 meals with grams and kcal |
+| Menu | Profile, month, week A/B/C/D and day; 5 meals with grams and kcal |
 | Insieme ("together") | Both profiles side by side, with the total quantities to cook |
 | Spesa (shopping) | Shopping list with checkboxes saved in the browser |
 | Ricette (recipes) | Searchable recipes from `note.ricette` |
@@ -56,14 +56,14 @@ The **⬇ Scarica** button downloads a backup of the plan, and **⬆ Carica** re
 - Commands such as `/oggi`, `/cena domani`, `/kcal`, `/spesa_settimana`, `/note <testo>`, `/profilo luca|cecilia|entrambi`, `/help`.
 - At every start it sends **"🟢 Bot online!"** with the full list of what it can do to each authorised user.
 
-**Rules applied by both:** every date uses its own month and its own A/B week; **Sunday is a free day** (no menu, no shopping); with both profiles the shopping list shows the total and the split, e.g. `(L 150 + C 100)`; time zone `Europe/Rome`.
+**Rules applied by both:** every date uses its own month and its own A/B/C/D week (rotation by Monday of the month: 1st Monday = A, then B, C, D); **Sunday is a free day** (no menu, no shopping); with both profiles the shopping list shows the total and the split, e.g. `(L 150 + C 100)`; time zone `Europe/Rome`.
 
 <a id="technology"></a>
 ## 🛠️ Technology and Engineering Decisions
 
 | Technology or component | Role in this build | What I personally did |
 | --- | --- | --- |
-| JSON file (`data/plans.json`) | Single source of truth | Designed the schema: profiles, monthly A/B plans, shopping, seasonality, notes, recipes |
+| JSON file (`data/plans.json`) | Single source of truth | Designed the schema: profiles, monthly A/B/C/D plans, shopping, seasonality, notes, recipes |
 | React + Vite | Web app on port 5173 (mapped to 7861 on the host) | Built the Menu, Insieme, Spesa, Ricette and Note tabs, plus download/upload |
 | python-telegram-bot | Telegram interface | Wrote buttons, commands and keyword parsing for free sentences |
 | `telegram_agent/dieta_core.py` | Plan logic (day/week calculation, kcal, shopping, notes) | Wrote it with the standard library only, so the bot and the MCP server share it |
@@ -144,7 +144,7 @@ The **⬇ Scarica** button downloads a backup of the plan, and **⬆ Carica** re
 
 ![Web app Menu tab showing Luca's Monday meals with grams and kcal](media/webapp_menu.png)
 
-*The Menu tab: profile selector (Luca 2000 kcal / Cecilia 1600 kcal), month, week A/B and day, then the five meals with grams and kcal for each food.*
+*The Menu tab: profile selector (Luca 2000 kcal / Cecilia 1600 kcal), month, week A/B/C/D and day, then the five meals with grams and kcal for each food.*
 
 <a id="authors"></a>
 ## 👤 Authors and Contributions

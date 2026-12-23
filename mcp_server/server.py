@@ -44,7 +44,7 @@ mcp = _Server(
     instructions=(
         "Strumenti per i piani alimentari di Luca (~2000 kcal) e Cecilia (~1600 kcal). "
         "Rispondi sempre in italiano. Profili: 'luca', 'cecilia'. Pasti: colazione, spuntino_mattina, "
-        "pranzo, spuntino_pomeriggio, cena. Domenica libera. Settimane A/B alternate nel mese."
+        "pranzo, spuntino_pomeriggio, cena. Domenica libera. Settimane A/B/C/D in rotazione nel mese (1° lunedì = A, poi B, C, D)."
     ),
 )
 
@@ -58,7 +58,7 @@ def _esegui(fn, *args, **kwargs) -> str:
 
 @mcp.tool()
 def cosa_mangio_oggi(profilo: str) -> str:
-    """Menu completo di oggi (data corrente, settimana A/B calcolata automaticamente) per 'luca' o 'cecilia', con grammi e kcal di ogni alimento."""
+    """Menu completo di oggi (data corrente, settimana A/B/C/D calcolata automaticamente) per 'luca' o 'cecilia', con grammi e kcal di ogni alimento."""
     return _esegui(_cosa_mangio_oggi, profilo)
 
 
@@ -81,7 +81,7 @@ def modifica_pasto(profilo: str, giorno: str, pasto: str, nuovo_contenuto: list[
     giorno: 'oggi', 'domani', data 'AAAA-MM-GG' o nome del giorno ('lunedi'…'sabato', settimana corrente).
     pasto: colazione | spuntino_mattina | pranzo | spuntino_pomeriggio | cena.
     nuovo_contenuto: lista di {nome, quantita, kcal}; se kcal manca viene calcolata dalla tabella valori energetici.
-    mese/settimana (opzionali): per modificare un giorno-tipo specifico, es. mese='dicembre', settimana='B'.
+    mese/settimana (opzionali): per modificare un giorno-tipo specifico, es. mese='dicembre', settimana='C'.
     Restituisce conferma e nuovo totale kcal del giorno."""
     return _esegui(_modifica_pasto, profilo, giorno, pasto, nuovo_contenuto, mese, settimana)
 

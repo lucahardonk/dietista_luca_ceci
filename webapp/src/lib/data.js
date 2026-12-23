@@ -1,6 +1,6 @@
 // Unica fonte di verità: data/plans.json alla radice della repo (alias Vite "@data").
 import source from '@data/plans.json'
-import { DAY_KEYS, MONTH_KEYS, buildRecipeIndex, normalizeMeal, normalizeNotes, parseQuantita, validatePlan } from './normalize'
+import { DAY_KEYS, MONTH_KEYS, WEEK_IDS, buildRecipeIndex, normalizeMeal, normalizeNotes, parseQuantita, validatePlan } from './normalize'
 
 export const MEALS = [
   { key: 'colazione', label: 'Colazione', icon: '☕' },
@@ -37,7 +37,7 @@ function adaptProfile(id, p, recipes) {
       name: MONTHS[mi],
       vegetables: asStrings(p?.stagionalita?.[mk]?.verdura),
       fruits: asStrings(p?.stagionalita?.[mk]?.frutta),
-      weeks: ['A', 'B'].map((wk) => {
+      weeks: WEEK_IDS.map((wk) => {
         const days = DAY_KEYS.map((dk, di) => {
           const raw = p?.piani?.[mk]?.[wk]?.[dk]
           const d = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
@@ -142,14 +142,15 @@ export function formatKcal(k) {
   return Math.round(Number(k) || 0).toLocaleString('it-IT')
 }
 
-/** Settimana suggerita: alternanza A–B–A–B per lunedì del mese (la prima settimana è A). */
+/** Settimana suggerita: rotazione A–B–C–D per lunedì del mese (la prima settimana è A;
+ *  con 5 lunedì si ricomincia da A). Stessa regola del bot (dieta_core.settimana_per_data). */
 export function suggestedWeek(date = new Date()) {
   let mondays = 0
   for (let d = 1; d <= date.getDate(); d++) {
     if (new Date(date.getFullYear(), date.getMonth(), d).getDay() === 1) mondays++
   }
   const idx = Math.max(mondays, 1) - 1
-  return idx % 2 === 0 ? 'A' : 'B'
+  return WEEK_IDS[idx % WEEK_IDS.length]
 }
 
 /** 0 = lunedì … 6 = domenica */

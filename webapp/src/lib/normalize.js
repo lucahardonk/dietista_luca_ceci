@@ -4,6 +4,7 @@
 
 export const MEAL_KEYS = ['colazione', 'spuntino_mattina', 'pranzo', 'spuntino_pomeriggio', 'cena']
 export const MONTH_KEYS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre']
+export const WEEK_IDS = ['A', 'B', 'C', 'D']
 export const DAY_KEYS = ['lunedi', 'martedi', 'mercoledi', 'giovedi', 'venerdi', 'sabato']
 export const RECIPE_UNIT = 'porz.'
 
@@ -64,7 +65,7 @@ function normalizeItem(it, recipes) {
   const name = it.nome ?? it.alimento ?? it.titolo
   if (name === undefined || name === null || name === '') return null
   const q = it.quantita !== undefined ? parseQuantita(it.quantita) : it.quantita_g !== undefined ? { qty: num(it.quantita_g), unit: 'g' } : { qty: 0, unit: '' }
-  return { food: str(name), ...q, kcal }
+  return { food: str(name), ...q, kcal, grams: Number.isFinite(Number(it.grammi)) && it.grammi !== undefined ? Number(it.grammi) : undefined }
 }
 
 /** Un pasto può essere: lista di elementi, un singolo dict, una stringa o assente. */
@@ -117,7 +118,7 @@ export function validatePlan(source) {
     }
     let days = 0
     for (const mk of MONTH_KEYS)
-      for (const wk of ['A', 'B'])
+      for (const wk of WEEK_IDS)
         for (const dk of DAY_KEYS) {
           const d = p.piani?.[mk]?.[wk]?.[dk]
           if (d === undefined) continue
@@ -135,7 +136,7 @@ export function validatePlan(source) {
               warnings.push(`${id} · ${mk} ${wk} ${dk} · ${meal}: ricetta "${raw.ricetta}" non trovata in note.ricette.`)
           }
         }
-    if (!days) errors.push(`Profilo "${id}": nessun giorno valido in "piani" (atteso piani.<mese>.<A|B>.<lunedi…sabato>).`)
+    if (!days) errors.push(`Profilo "${id}": nessun giorno valido in "piani" (atteso piani.<mese>.<A|B|C|D>.<lunedi…sabato>).`)
   }
   return { ok: errors.length === 0, errors, warnings }
 }
